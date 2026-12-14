@@ -17,6 +17,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 TYPES = ["Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass"]
 SLOPES = ["6 dB", "12 dB", "24 dB", "48 dB"]
 NCOL = 72
+FINE = 144                       # the fine graph's columns (vst.json cflags SHAPEY_FINE)
 VARIANTS = {
     8: dict(dir="vst", types=["Low Cut", "Low Shelf", "Bell", "Bell", "Bell", "Bell", "High Shelf", "High Cut"],
             hz=[30, 100, 250, 800, 2500, 6000, 10000, 18000]),
@@ -88,6 +89,15 @@ def params(nb):
     P += [{"key": "a%d" % k, "name": "Spectrum %d" % (k + 1), "min": 0, "max": 24, "default": 0} for k in range(72)]
     # desktop only: the plugin window's mouse on the graph, as text to the engine ("down x y" ...; vst.json desktop_items)
     P += [{"key": "xy", "name": "Graph Mouse", "min": 0, "max": 1, "default": 0, "display": "string", "poll": False}]
+    # the XYPad over the graph on the MPC: the finger's place (0..1 across, 0..1 up); reads back as the selected point
+    P += [{"key": "px", "name": "Point X", "min": 0, "max": 1, "default": 0.5, "automatable": False},
+          {"key": "py", "name": "Point Y", "min": 0, "max": 1, "default": 0.5, "automatable": False}]
+    # each band's point's height on the graph (0 = -18 dB .. 1 = +18; gainless types sit at 0 dB)
+    P += [{"key": "dy_%d" % i, "name": "Band %d Height" % i, "min": 0, "max": 1, "default": 0.5, "automatable": False}
+          for i in range(1, nb + 1)]
+    # the fine graph on the MPC (the engine's SHAPEY_FINE): the curve, the selected band's shape, the analyzer; 0..1 heights
+    for key, name, n, d in (("k", "Curve Bar", FINE, 0.5), ("e", "Band Bar", FINE // 2, 0.5), ("n", "Spectrum Bar", FINE // 2, 0)):
+        P += [{"key": "%s%d" % (key, c), "name": "%s %d" % (name, c + 1), "min": 0, "max": 1, "default": d, "automatable": False} for c in range(n)]
     return P
 
 

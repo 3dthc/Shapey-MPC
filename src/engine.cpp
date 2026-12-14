@@ -54,6 +54,18 @@ static const int AN_BLOCKS = 34;               /* a new picture every 34 blocks 
                                                 * on a ~100 ms poll (display_rev), so this keeps pace with it -- a steady
                                                 * 10 a second, the most that path gives without full screen rebuilds */
 
+/* SHAPEY_FINE (vst.json build cflags, not defines: those only reach the wrapper): the MPC skin's fine graph, that many columns. The curve is k<n>, the selected band's own
+ * shape e<n> and the analyzer n<n> (half as many columns each), all plain 0..1 heights for bars MPC draws itself
+ * (tools/make_skin_art.py). The old 72-column c<n> / a<n> pictures then stand still, so they cost no screen updates. */
+#ifdef SHAPEY_FINE
+static const bool FINE = true;
+static const int NF = SHAPEY_FINE, NH = SHAPEY_FINE / 2;
+#else
+static const bool FINE = false;
+static const int NF = 2, NH = 1;
+#endif
+static const float FINE_H = 288.0f;            /* the fine graph's height in pixels: heights are whole pixels of it */
+
 /* band types, in the TYPE selector's order */
 enum { BELL, LOWSHELF, HIGHSHELF, LOWCUT, HIGHCUT, NOTCH, BANDPASS, NTYPES };
 static const char *TYPE_NAMES[NTYPES] = {"Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass"};
@@ -118,6 +130,12 @@ struct Shapey {
     unsigned char col_touched[NCOL];           /* columns a touch moved on the host's side: report the engine's back */
     int band_changed[NB];                      /* bit 0 on, 1 freq, 2 gain, 3 Q: changed by a touch, to report */
     int xy_drag = 0;                           /* desktop: a band held on the graph by the mouse (set_param "xy") */
+    /* MPC: the XYPad over the graph (params px, py: 0..1 across, 0..1 up). A touch grabs the nearest point a block
+     * later (once both coordinates have arrived) and it then follows the finger; pad_hold blocks after the last move
+     * the finger counts as lifted. While idle, px/py read back as the selected band's point, so the pad's puck sits on it */
+    float pad_x = 0.5f, pad_y = 0.5f;
+    int pad_hold = 0, pad_down = 0;
+    float pad_rx = -1, pad_ry = -1;            /* px/py as last reported to the host */
     int pend_sel = -1;                         /* a band the host just changed (-2: several, e.g. a preset): selected next block */
     unsigned noise = 1;
     /* analyzer */
@@ -127,6 +145,8 @@ struct Shapey {
     int an_pos = 0, an_wait = 0;
     float bar_db[NBAR];
     int bar[NBAR];
+    float fk[NF], fe[NH], fn[NH], fn_db[NH];   /* the fine graph: curve, selected band, analyzer (0..1), its levels in dB */
+    double fcos[NF];                           /* cos of each fine column's frequency */
 };
 
 /* ---------- filters ---------- */
@@ -206,12 +226,51 @@ static float band_db(const Band &b, float hz)
     return (float)total;
 }
 
+/* a set of designed sections, ready to be read at many frequencies: each |H|^2 as two quadratics in cos w */
+/* (double: near 20 Hz cos w is 1 - 4e-6, and a low cut's slope is what's left of it) */
+struct Shape { int n = 0; double a[NB * MAXS][6]; };
+static void shape_add(Shape &sh, const Band &b)
+{
+    Section sec[MAXS];
+    int n = sections(b.pending >= 0 ? b.pending : b.type, b.slope, pos_to_q(b.qpos), sec);
+    for (int i = 0; i < n; ++i) {
+        Biquad f;
+        design(f, sec[i], pos_to_hz(b.pos), b.gain / 10.0f);
+        double *a = sh.a[sh.n++], b0 = f.b0, b1 = f.b1, b2 = f.b2, a1 = f.a1, a2 = f.a2;
+        a[0] = (b0 - b2) * (b0 - b2) + b1 * b1; a[1] = 2 * b1 * (b0 + b2); a[2] = 4 * b0 * b2;
+        a[3] = (1 - a2) * (1 - a2) + a1 * a1; a[4] = 2 * a1 * (1 + a2); a[5] = 4 * a2;
+    }
+}
+static float shape_db(const Shape &sh, double c)
+{
+    double num = 1.0, den = 1.0;
+    for (int i = 0; i < sh.n; ++i) {
+        const double *a = sh.a[i];
+        num *= a[0] + c * (a[1] + c * a[2]); den *= a[3] + c * (a[4] + c * a[5]);
+    }
+    return 10.0f * log10f((float)fmin(fmax(num / fmax(den, 1e-200), 1e-30), 1e30));
+}
+static float fine_y(float v) { return roundf(clampf(v, 0, 1) * FINE_H) / FINE_H; }
+static float fine_db(float db) { return fine_y(0.5f + db / (2 * CURVE_DB)); }
+static bool put(float &at, float v) { if (at == v) return false; at = v; return true; }
+static bool update_fine(Shapey *p)
+{
+    Shape all, one;
+    for (int i = 0; i < NB; ++i) if (p->b[i].on) shape_add(all, p->b[i]);
+    if (p->b[p->sel].on) shape_add(one, p->b[p->sel]);
+    bool moved = false;
+    for (int c = 0; c < NF; ++c) moved |= put(p->fk[c], fine_db(p->bypass ? 0.0f : p->master + shape_db(all, p->fcos[c])));
+    for (int c = 0; c < NH; ++c)
+        moved |= put(p->fe[c], fine_db(p->bypass ? 0.0f : 0.5f * (shape_db(one, p->fcos[2 * c]) + shape_db(one, p->fcos[2 * c + 1]))));
+    return moved;
+}
+
 static float column_hz(int c) { return F_LO * powf(F_HI / F_LO, (c + 0.5f) / NCOL); }
 
 static void update_curve(Shapey *p)
 {
-    bool moved = false;
-    for (int c = 0; c < NCOL; ++c) {
+    bool moved = FINE && update_fine(p);
+    for (int c = 0; c < NCOL && !FINE; ++c) {
         float hz = column_hz(c), db = p->master;
         for (int i = 0; i < NB; ++i)
             if (p->b[i].on) db += band_db(p->b[i], hz);
@@ -270,6 +329,8 @@ static void *create(const char *)
     for (int c = 0; c < NCOL; ++c) { p->col[c] = -1; p->col_touched[c] = 0; }
     for (int i = 0; i < NB; ++i) { p->band_changed[i] = 0; p->dot[i] = -1; }
     for (int k = 0; k < NBAR; ++k) { p->bar_db[k] = BAR_FLOOR - 20; p->bar[k] = 0; }
+    for (int c = 0; c < NF; ++c) { p->fk[c] = 0.5f; p->fcos[c] = cos(2.0 * M_PI * 20.0 * pow(1000.0, (c + 0.5) / NF) / SR); }
+    for (int c = 0; c < NH; ++c) { p->fe[c] = 0.5f; p->fn[c] = 0; p->fn_db[c] = BAR_FLOOR - 20; }
     memset(p->an_buf, 0, sizeof p->an_buf);
     update_curve(p);
     return p;
@@ -290,6 +351,18 @@ static void set_param(void *inst, const char *key, const char *val)
     Shapey *p = static_cast<Shapey *>(inst);
     if (!p || !key || !val) return;
     if (!strcmp(key, "xy")) { xy_event(p, val); return; }   /* desktop: the mouse on the graph */
+    if (!strcmp(key, "px") || !strcmp(key, "py")) {          /* MPC: the XYPad on the graph */
+        float f = clampf(strtof(val, NULL), 0, 1);
+        if (key[1] == 'x') p->pad_x = f; else p->pad_y = f;
+        if (p->pad_hold <= 0) p->pad_down = 1;                 /* a new touch: grab once both coordinates are in */
+        else if (!p->pad_down) {
+            char cmd[48];
+            snprintf(cmd, sizeof cmd, "drag %.5f %.5f", p->pad_x, 1.0f - p->pad_y);
+            xy_event(p, cmd);
+        }
+        p->pad_hold = 60;                                    /* ~175 ms */
+        return;
+    }
     if (!strcmp(key, "state")) {
         /* "e3 nbands bypass theme master analyzer sel  then per band: on pos gain qpos slope type"
          * (e2: 8 bands, no type; e1: no analyzer, sel either -- older saves keep each band's starting type) */
@@ -303,7 +376,9 @@ static void set_param(void *inst, const char *key, const char *val)
                 if (sscanf(s, "e1 %d %d %f%n", &bp, &th, &ms, &n) != 3) return;
             }
         }
-        if (nb != NB) return;                    /* a project saved with the other Shapey: not this one's */
+        /* a project saved with the other Shapey isn't this one's -- but the 5-Band up to 1.0.2 was built with the 8-band
+         * engine by mistake and saved 8 bands: its own five are the first five (it had no controls for the rest) */
+        if (nb != NB && !(NB < 8 && nb == 8)) return;
         Band tmp[NB];
         s += n;
         for (int i = 0; i < NB; ++i) {
@@ -376,6 +451,7 @@ static void set_param(void *inst, const char *key, const char *val)
         if (!p->analyzer) {                          /* off: the bars drop away at once and stay still */
             bool moved = false;
             for (int k = 0; k < NBAR; ++k) { p->bar_db[k] = BAR_FLOOR - 20; if (p->bar[k]) { p->bar[k] = 0; moved = true; } }
+            for (int k = 0; k < NH; ++k) { p->fn_db[k] = BAR_FLOOR - 20; moved |= put(p->fn[k], 0); }
             if (moved) ++p->display_rev;
         }
     }
@@ -415,7 +491,7 @@ static void set_param(void *inst, const char *key, const char *val)
  * "down x y" grabs the band whose point (frequency across, gain up the graph) is nearest, within GRAB_PX, else the
  * selected one; "drag" moves it anywhere (any frequency, gain in 0.1 dB); "wheel+"/"wheel-" is its Q (cuts: slope).
  * x, y are 0..1 across the graph, top left 0 0. The MPC screen keeps its own touch columns. */
-static const float GRAB_PX = 28.0f, GRAPH_W = 1152.0f, GRAPH_H = NB < 8 ? 172.0f : 130.0f;   /* the graph, in skin pixels */
+static const float GRAB_PX = 44.0f, GRAPH_W = 1152.0f, GRAPH_H = FINE ? FINE_H : NB < 8 ? 306.0f : 278.0f;   /* the graph, in skin pixels */
 static void xy_move(Shapey *p, float x, float y)
 {
     Band &b = p->b[p->sel];
@@ -473,6 +549,16 @@ static int fmt_hz(char *buf, int len, float hz)
     return snprintf(buf, (size_t)len, "%d Hz", (int)lrintf(hz));
 }
 
+/* the XYPad's value: the finger while it is down, else the selected band's point (gainless bands sit mid-height) */
+static void pad_point(const Shapey *p, float *x, float *y)
+{
+    if (p->pad_hold > 0) { *x = p->pad_x; *y = p->pad_y; return; }
+    const Band &b = p->b[p->sel];
+    int t = b.pending >= 0 ? b.pending : b.type;
+    *x = clampf(b.pos / 1000.0f, 0, 1);
+    *y = has_gain(t) ? clampf(0.5f + b.gain / (20.0f * CURVE_DB), 0, 1) : 0.5f;
+}
+
 static int get_param(void *inst, const char *key, char *buf, int len)
 {
     Shapey *p = static_cast<Shapey *>(inst);
@@ -491,6 +577,11 @@ static int get_param(void *inst, const char *key, char *buf, int len)
         if (c < 0 || c >= NCOL) return 0;
         /* a third of a step over the frame: lands on it whether MPC rounds or truncates */
         return snprintf(buf, (size_t)len, "%d.3", p->col[c] < 0 ? CURVE_STEPS / 2 : p->col[c]);
+    }
+    if (FINE && (key[0] == 'k' || key[0] == 'e' || key[0] == 'n') && key[1] >= '0' && key[1] <= '9') {
+        int c = atoi(key + 1);
+        if (c >= (key[0] == 'k' ? NF : NH)) return 0;
+        return snprintf(buf, (size_t)len, "%.4f", key[0] == 'k' ? p->fk[c] : key[0] == 'e' ? p->fe[c] : p->fn[c]);
     }
     const char *fld;
     int i = band_key(key, &fld);
@@ -522,6 +613,19 @@ static int get_param(void *inst, const char *key, char *buf, int len)
     if (!strcmp(key, "bypass")) return snprintf(buf, (size_t)len, "%d", p->bypass);
     if (!strcmp(key, "theme")) return snprintf(buf, (size_t)len, "%d", p->theme);
     if (!strcmp(key, "sel")) return snprintf(buf, (size_t)len, "%d", p->sel);
+    if (!strncmp(key, "dy_", 3)) {                            /* band n's point's height on the graph */
+        int i = atoi(key + 3) - 1;
+        if (i < 0 || i >= NB) return 0;
+        const Band &b = p->b[i];
+        int t = b.pending >= 0 ? b.pending : b.type;
+        float y = has_gain(t) ? clampf(0.5f + b.gain / (20.0f * CURVE_DB), 0, 1) : 0.5f;
+        return snprintf(buf, (size_t)len, "%.4f", y);
+    }
+    if (!strcmp(key, "px") || !strcmp(key, "py")) {
+        float x, y;
+        pad_point(p, &x, &y);
+        return snprintf(buf, (size_t)len, "%.5f", key[1] == 'x' ? x : y);
+    }
     if (!strcmp(key, "mark")) return snprintf(buf, (size_t)len, "%d", p->mark);
     if (!strcmp(key, "touch")) return snprintf(buf, (size_t)len, "%d", p->touch);
     if (!strcmp(key, "grab")) return snprintf(buf, (size_t)len, "%d", p->grab);
@@ -545,6 +649,12 @@ extern "C" int mpc_engine_changed(void *inst, char *key, int len)
     Shapey *p = static_cast<Shapey *>(inst);
     if (!p) return 0;
     if (p->theme_changed) { p->theme_changed = 0; snprintf(key, (size_t)len, "theme"); return 1; }
+    if (p->pad_hold <= 0) {                          /* the puck follows the selected point (a knob, a pick, a preset) */
+        float x, y;
+        pad_point(p, &x, &y);
+        if (fabsf(x - p->pad_rx) > 1e-4f) { p->pad_rx = x; snprintf(key, (size_t)len, "px"); return 1; }
+        if (fabsf(y - p->pad_ry) > 1e-4f) { p->pad_ry = y; snprintf(key, (size_t)len, "py"); return 1; }
+    }
     if (p->sel_changed) { p->sel_changed = 0; snprintf(key, (size_t)len, "sel"); return 1; }
     for (int i = 0; i < NB; ++i)
         if (p->band_changed[i]) {
@@ -627,6 +737,21 @@ static void update_analyzer(Shapey *p)
     fft(re, im, FFT_N);
     const float binhz = SR / FFT_N, norm = 4.0f / FFT_N;          /* a full-scale sine reads 0 dBFS (Hann gain 1/2) */
     bool moved = false;
+    if (FINE) {
+        for (int k = 0; k < NH; ++k) {
+            float b0 = F_LO * powf(F_HI / F_LO, (float)k / NH) / binhz, b1 = F_LO * powf(F_HI / F_LO, (float)(k + 1) / NH) / binhz, pw = 0.0f;
+            if (b1 - b0 < 1.5f) {                                  /* columns closer than the bins: between the two nearest */
+                float x = 0.5f * (b0 + b1); int i = (int)x; x -= i;
+                pw = (re[i] * re[i] + im[i] * im[i]) * (1 - x) + (re[i + 1] * re[i + 1] + im[i + 1] * im[i + 1]) * x;
+            } else
+                for (int i = (int)b0; i <= (int)b1 && i < FFT_N / 2; ++i) pw = fmaxf(pw, re[i] * re[i] + im[i] * im[i]);
+            float db = 10.0f * log10f(pw * norm * norm + 1e-20f);
+            p->fn_db[k] = fmaxf(db, p->fn_db[k] - 2.5f);
+            moved |= put(p->fn[k], fine_y(roundf((p->fn_db[k] / -BAR_FLOOR + 1.0f) * FINE_H / 3) * 3 / FINE_H));   /* 3 px steps */
+        }
+        if (moved) ++p->display_rev;
+        return;
+    }
     for (int k = 0; k < NBAR; ++k) {
         float f0 = F_LO * powf(F_HI / F_LO, (float)k / NBAR), f1 = F_LO * powf(F_HI / F_LO, (float)(k + 1) / NBAR);
         int b0 = (int)(f0 / binhz), b1 = (int)(f1 / binhz);
@@ -650,6 +775,13 @@ static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frame
      * or knob is now -- a steady 10 redraws a second while things move, none while they don't */
     if (p->pend_sel >= 0 && p->pend_sel != p->sel) { p->sel = p->pend_sel; p->sel_changed = 1; p->curve_dirty = 1; }
     p->pend_sel = -1;
+    if (p->pad_down) {                                       /* both coordinates are in: grab the nearest point */
+        char cmd[48];
+        snprintf(cmd, sizeof cmd, "down %.5f %.5f", p->pad_x, 1.0f - p->pad_y);
+        xy_event(p, cmd);
+        p->pad_down = 0;
+    }
+    if (p->pad_hold > 0 && --p->pad_hold == 0) { xy_event(p, "up 0 0"); p->pad_rx = p->pad_ry = -1; }
     if (p->touch_hold > 0 && --p->touch_hold == 0 && p->touch) { p->touch = 0; ++p->display_rev; }
     {
         int g = 0;
