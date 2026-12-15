@@ -21,6 +21,7 @@
 #include <math.h>
 #include <time.h>
 #include <new>
+#include <pthread.h>
 
 extern "C" {
 #include "engine.h"
@@ -48,18 +49,33 @@ static const int TOUCH_HOLD = 86;              /* blocks (~250 ms) a touch glow 
 /* the analyzer: what you hear (after the EQ), as NBAR log-spaced columns behind the curve */
 static const int NBAR = 72;                    /* one per curve column: a thin spectrum line behind the curve */
 static const int FFT_N = 2048;
+/* MPC answers each changed value with screen work of its own, and past ~900 a second (measured on a Live II, 2026-12-14) it starts
+ * missing audio blocks: crackles. So the curve and the analyzer each wait long enough for their last picture's changes to fit
+ * their share; small moves still update quickly */
+#ifndef MPC_DESKTOP
+static const float CURVE_BUDGET = 1e9f,   /* (no limit: a drag follows the finger; the user chose smooth over the last of the crackle) */ AN_BUDGET = 220.0f, AN_BUDGET_DRAG = 60.0f;   /* (a drag costs MPC more of its own: ~740 a second still lost blocks) */   /* changed values a second */
+#else
+static const float CURVE_BUDGET = 1e9f, AN_BUDGET = 1e9f, AN_BUDGET_DRAG = 1e9f;
+#endif
+static const float AN_RISE = 0.6f;            /* how far a rising level goes toward the new one each picture (no flicker) */
 static const int BAR_STEPS = 24;               /* frames per column: 0 = nothing .. 24 = 0 dBFS, 2.5 dB a step */
 static const float BAR_FLOOR = -60.0f;         /* dBFS at frame 0 */
-static const int AN_BLOCKS = 34;               /* a new picture every 34 blocks (~99 ms): the wrapper shows engine-made changes
+#ifdef MPC_DESKTOP                             /* the plugin window on a computer reads the engine itself, 30 times a second */
+static const int AN_BLOCKS = 11;
+static const float AN_FALL = 0.8f;             /* dB a level falls per picture */
+#else
+static const float AN_FALL = 2.0f;
+static const int AN_BLOCKS = 23;               /* a new picture every 23 blocks' time (~67 ms, 15 a second, fewer when busy): the wrapper shows engine-made changes
                                                 * on a ~100 ms poll (display_rev), so this keeps pace with it -- a steady
                                                 * 10 a second, the most that path gives without full screen rebuilds */
+#endif
 
 /* SHAPEY_FINE (vst.json build cflags, not defines: those only reach the wrapper): the MPC skin's fine graph, that many columns. The curve is k<n>, the selected band's own
- * shape e<n> and the analyzer n<n> (half as many columns each), all plain 0..1 heights for bars MPC draws itself
+ * shape e<n> (both at the columns' edges, 0..SHAPEY_FINE) and the analyzer n<n> (a line through every second edge), all plain 0..1 heights for lines and bars MPC draws itself
  * (tools/make_skin_art.py). The old 72-column c<n> / a<n> pictures then stand still, so they cost no screen updates. */
 #ifdef SHAPEY_FINE
 static const bool FINE = true;
-static const int NF = SHAPEY_FINE, NH = SHAPEY_FINE / 2;
+static const int NF = SHAPEY_FINE + 1, NH = SHAPEY_FINE / 2 + 1;   /* (the analyzer: every second edge) */   /* (the curve: a value at every column's edge) */
 #else
 static const bool FINE = false;
 static const int NF = 2, NH = 1;
@@ -114,8 +130,11 @@ struct Shapey {
     int bypass = 0, theme = 0;
     float byp = 0;                             /* 0 = EQ, 1 = dry */
     int col[NCOL];                             /* curve frame per column */
-    unsigned display_rev = 0;
-    int curve_dirty = 1, curve_wait = 0;
+    unsigned display_rev = 0;                  /* (atomic: the analyzer's thread moves it too) */
+    pthread_t an_th; int an_th_on = 0; volatile int an_stop = 0;   /* the analyzer's own thread (analyzer_thread) */
+    volatile int an_clear = 0;
+    int an_moved = 0;                          /* values the analyzer's last picture changed */
+    int curve_dirty = 1, curve_wait = 0, fine_moved = 0;   /* (fine_moved: values the last update_fine changed) */
     double last_step = -1.0;
     int theme_changed = 0;
     /* the touch graph: tap or drag on the curve moves the selected band there (x = frequency, y = gain) */
@@ -145,7 +164,7 @@ struct Shapey {
     int an_pos = 0, an_wait = 0;
     float bar_db[NBAR];
     int bar[NBAR];
-    float fk[NF], fe[NH], fn[NH], fn_db[NH];   /* the fine graph: curve, selected band, analyzer (0..1), its levels in dB */
+    float fk[NF], fe[NF], fn[NH], fn_db[NH];   /* the fine graph: curve, selected band, analyzer (0..1), its levels in dB */
     double fcos[NF];                           /* cos of each fine column's frequency */
 };
 
@@ -250,18 +269,43 @@ static float shape_db(const Shape &sh, double c)
     }
     return 10.0f * log10f((float)fmin(fmax(num / fmax(den, 1e-200), 1e-30), 1e30));
 }
-static float fine_y(float v) { return roundf(clampf(v, 0, 1) * FINE_H) / FINE_H; }
+#ifdef MPC_DESKTOP   /* drawn as a smooth line there: no steps */
+static float fine_y(float v) { return clampf(v, 0, 1); }
+static const float AN_STEP = 0.1f;
+#else
+static float fine_y(float v) { return roundf(clampf(v, 0, 1) * FINE_H * 2) / (FINE_H * 2); }   /* half pixels: a smooth line */
+static const float AN_STEP = 2.0f;             /* the analyzer's heights in 2 px steps (fewer screen reports) */
+#endif
 static float fine_db(float db) { return fine_y(0.5f + db / (2 * CURVE_DB)); }
 static bool put(float &at, float v) { if (at == v) return false; at = v; return true; }
+/* a narrow peak or notch often falls between two of the line's values: the nearest one takes the band's own frequency, so the line
+ * still reaches the top. c < 0: none needed */
+static int peak_at(const Band &b, double *fc)
+{
+    if (!b.on || (b.type != BELL && b.type != NOTCH && b.type != BANDPASS) || pos_to_q(b.qpos) < 2.5f) return -1;
+    float hz = pos_to_hz(b.pos);
+    *fc = cos(2.0 * M_PI * hz / SR);
+    return (int)lrintf(log10f(hz / 20.0f) / 3.0f * (NF - 1));
+}
 static bool update_fine(Shapey *p)
 {
     Shape all, one;
     for (int i = 0; i < NB; ++i) if (p->b[i].on) shape_add(all, p->b[i]);
     if (p->b[p->sel].on) shape_add(one, p->b[p->sel]);
     bool moved = false;
-    for (int c = 0; c < NF; ++c) moved |= put(p->fk[c], fine_db(p->bypass ? 0.0f : p->master + shape_db(all, p->fcos[c])));
-    for (int c = 0; c < NH; ++c)
-        moved |= put(p->fe[c], fine_db(p->bypass ? 0.0f : 0.5f * (shape_db(one, p->fcos[2 * c]) + shape_db(one, p->fcos[2 * c + 1]))));
+    double at[NF];
+    memcpy(at, p->fcos, sizeof at);
+    for (int i = 0; i <= NB; ++i) {                  /* the selected band last: its peak wins a shared column */
+        double fc; int c = peak_at(p->b[i < NB ? i : p->sel], &fc);
+        if (c >= 0 && c < NF) at[c] = fc;
+    }
+    int n = 0;
+    for (int c = 0; c < NF; ++c) {
+        n += put(p->fk[c], fine_db(p->bypass ? 0.0f : p->master + shape_db(all, at[c])));
+        n += put(p->fe[c], fine_db(p->bypass ? 0.0f : shape_db(one, at[c])));
+    }
+    moved = n > 0;
+    p->fine_moved = n;
     return moved;
 }
 
@@ -284,7 +328,7 @@ static void update_curve(Shapey *p)
     }
     int b = p->sel, m = (int)(NCOL * clampf(p->b[b].pos, 0, 999.9f) / 1000.0f) + 1;
     if (m != p->mark) { p->mark = m; moved = true; }
-    if (moved) ++p->display_rev;
+    if (moved) __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED);
 }
 
 /* ---------- engine ---------- */
@@ -315,6 +359,39 @@ static void set_type(Band &b, int t)
     glide(b, 1.0f);
 }
 
+/* The analyzer runs here, not in process(): its FFT every picture is a burst that, inside a 2.9 ms audio block on the MPC, made
+ * the sound crackle. process() only writes the samples into an_buf; this reads them as they are (a torn picture is harmless)
+ * and writes heights the screen reads. No lock: it never touches what the audio uses. */
+static void update_analyzer(Shapey *p);
+static void *analyzer_thread(void *arg)
+{
+    Shapey *p = static_cast<Shapey *>(arg);
+#ifdef __linux__
+#ifdef __APPLE__
+    pthread_setname_np("shapey-an");
+#else
+    pthread_setname_np(pthread_self(), "shapey-an");
+#endif
+#endif
+    const long ns = (long)(AN_BLOCKS * 128 / SR * 1e9);
+    while (!p->an_stop) {
+        struct timespec ts = {0, ns};
+        nanosleep(&ts, NULL);
+        if (p->an_clear) {
+            p->an_clear = 0;
+            bool moved = false;
+            for (int k = 0; k < NH; ++k) { p->fn_db[k] = BAR_FLOOR - 20; moved |= put(p->fn[k], 0); }
+            if (moved) __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED);
+        } else if (p->analyzer) {
+            p->an_moved = 0;
+            update_analyzer(p);
+            long more = (long)(p->an_moved / (p->pad_hold > 0 ? AN_BUDGET_DRAG : AN_BUDGET) * 1e9) - ns;   /* (a drag: the curve has the budget) */   /* a busy picture: wait until it fits the share */
+            if (more > 0) { struct timespec w = {more / 1000000000L, more % 1000000000L}; nanosleep(&w, NULL); }
+        }
+    }
+    return NULL;
+}
+
 static void *create(const char *)
 {
     Shapey *p = new (std::nothrow) Shapey();
@@ -329,14 +406,28 @@ static void *create(const char *)
     for (int c = 0; c < NCOL; ++c) { p->col[c] = -1; p->col_touched[c] = 0; }
     for (int i = 0; i < NB; ++i) { p->band_changed[i] = 0; p->dot[i] = -1; }
     for (int k = 0; k < NBAR; ++k) { p->bar_db[k] = BAR_FLOOR - 20; p->bar[k] = 0; }
-    for (int c = 0; c < NF; ++c) { p->fk[c] = 0.5f; p->fcos[c] = cos(2.0 * M_PI * 20.0 * pow(1000.0, (c + 0.5) / NF) / SR); }
-    for (int c = 0; c < NH; ++c) { p->fe[c] = 0.5f; p->fn[c] = 0; p->fn_db[c] = BAR_FLOOR - 20; }
+    for (int c = 0; c < NF; ++c) { p->fk[c] = p->fe[c] = 0.5f; p->fcos[c] = cos(2.0 * M_PI * 20.0 * pow(1000.0, c / (NF - 1.0)) / SR); }
+    for (int c = 0; c < NH; ++c) { p->fn[c] = 0; p->fn_db[c] = BAR_FLOOR - 20; }
     memset(p->an_buf, 0, sizeof p->an_buf);
     update_curve(p);
+    {   /* a normal-priority thread whatever the creating thread is (explicit, not inherited) */
+        pthread_attr_t ta; struct sched_param sp = {0};
+        pthread_attr_init(&ta);
+        pthread_attr_setinheritsched(&ta, PTHREAD_EXPLICIT_SCHED);
+        pthread_attr_setschedpolicy(&ta, SCHED_OTHER);
+        pthread_attr_setschedparam(&ta, &sp);
+        p->an_th_on = pthread_create(&p->an_th, &ta, analyzer_thread, p) == 0;
+        pthread_attr_destroy(&ta);
+    }
     return p;
 }
 
-static void destroy(void *inst) { delete static_cast<Shapey *>(inst); }
+static void destroy(void *inst)
+{
+    Shapey *p = static_cast<Shapey *>(inst);
+    if (p && p->an_th_on) { p->an_stop = 1; pthread_join(p->an_th, NULL); }
+    delete p;
+}
 
 static int band_key(const char *key, const char **field)
 {
@@ -445,15 +536,11 @@ static void set_param(void *inst, const char *key, const char *val)
         p->theme = (p->theme + (key[6] == 'n' ? 1 : 3)) % 4;
         p->theme_changed = 1;
     }
+    else if (!strcmp(key, "analyze_now")) { if (p->analyzer) update_analyzer(p); }   /* tests: a picture now, not on its thread's clock */
     else if (!strcmp(key, "analyzer")) {
         if ((f > 0.5f) && !p->analyzer) memset(p->an_buf, 0, sizeof p->an_buf);   /* starts from silence, not stale audio */
         p->analyzer = f > 0.5f;
-        if (!p->analyzer) {                          /* off: the bars drop away at once and stay still */
-            bool moved = false;
-            for (int k = 0; k < NBAR; ++k) { p->bar_db[k] = BAR_FLOOR - 20; if (p->bar[k]) { p->bar[k] = 0; moved = true; } }
-            for (int k = 0; k < NH; ++k) { p->fn_db[k] = BAR_FLOOR - 20; moved |= put(p->fn[k], 0); }
-            if (moved) ++p->display_rev;
-        }
+        if (!p->analyzer) p->an_clear = 1;          /* off: the line drops away at once (its thread does it) and stays still */
     }
     else if (!strcmp(key, "sel")) {
         int b = (int)clampf((float)lrintf(f), 0, NB - 1);
@@ -479,11 +566,10 @@ static void set_param(void *inst, const char *key, const char *val)
         if (!b.on) { b.on = 1; p->band_changed[p->sel] |= 1; }   /* touching a switched-off band switches it on */
         b.settled = false;
         p->col_touched[c] = 1;
-        if (p->touch != c + 1) { p->touch = c + 1; ++p->display_rev; }
+        if (p->touch != c + 1) { p->touch = c + 1; __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED); }
         p->touch_hold = TOUCH_HOLD;
         p->grab_hold = TOUCH_HOLD;                                  /* the band's ring glows too: it moved */
         p->curve_dirty = 1;
-        p->curve_wait = 0;                                          /* the curve follows the finger straight away */
     }
 }
 
@@ -506,7 +592,6 @@ static void xy_move(Shapey *p, float x, float y)
     b.settled = false;
     p->grab_hold = TOUCH_HOLD;
     p->curve_dirty = 1;
-    p->curve_wait = 0;
 }
 static void xy_event(Shapey *p, const char *val)
 {
@@ -537,8 +622,7 @@ static void xy_event(Shapey *p, const char *val)
         if (is_cut(t)) { b.slope = (int)clampf((float)(b.slope + d), 0, 3); p->band_changed[p->sel] |= 4; }
         else { b.qpos = clampf(b.qpos + 2.0f * d, 0, 100); p->band_changed[p->sel] |= 8; }
         b.settled = false;
-        p->curve_dirty = 1;
-        p->curve_wait = 0;
+        p->curve_dirty = 1;                       /* (on the curve's own pace: a drag must not skip it, see CURVE_BUDGET) */
     }
 }
 
@@ -570,7 +654,8 @@ static int get_param(void *inst, const char *key, char *buf, int len)
                           p->b[i].slope, p->b[i].pending >= 0 ? p->b[i].pending : p->b[i].type);
         return n < len ? n : 0;
     }
-    if (!strcmp(key, "display_rev")) return snprintf(buf, (size_t)len, "%u", p->display_rev);
+    if (!strcmp(key, "display_rev")) return snprintf(buf, (size_t)len, "%u", __atomic_load_n(&p->display_rev, __ATOMIC_RELAXED));
+    if (!strcmp(key, "step")) return snprintf(buf, (size_t)len, "1");
     if (!strcmp(key, "latency")) return snprintf(buf, (size_t)len, "0");
     if (key[0] == 'c' && key[1] >= '0' && key[1] <= '9') {
         int c = atoi(key + 1);
@@ -580,7 +665,11 @@ static int get_param(void *inst, const char *key, char *buf, int len)
     }
     if (FINE && (key[0] == 'k' || key[0] == 'e' || key[0] == 'n') && key[1] >= '0' && key[1] <= '9') {
         int c = atoi(key + 1);
-        if (c >= (key[0] == 'k' ? NF : NH)) return 0;
+        if (c >= (key[0] == 'n' ? NH : NF)) return 0;
+#ifdef MPC_DESKTOP   /* a DAW may stop calling process() with its transport: the window still has to follow the mouse (the wrapper
+                      * holds the engine's lock here as it does around process()) */
+        if (p->curve_dirty) { p->curve_dirty = 0; update_curve(p); }
+#endif
         return snprintf(buf, (size_t)len, "%.4f", key[0] == 'k' ? p->fk[c] : key[0] == 'e' ? p->fe[c] : p->fn[c]);
     }
     const char *fld;
@@ -739,17 +828,20 @@ static void update_analyzer(Shapey *p)
     bool moved = false;
     if (FINE) {
         for (int k = 0; k < NH; ++k) {
-            float b0 = F_LO * powf(F_HI / F_LO, (float)k / NH) / binhz, b1 = F_LO * powf(F_HI / F_LO, (float)(k + 1) / NH) / binhz, pw = 0.0f;
-            if (b1 - b0 < 1.5f) {                                  /* columns closer than the bins: between the two nearest */
-                float x = 0.5f * (b0 + b1); int i = (int)x; x -= i;
+            /* the power around this edge's frequency, a twelfth of an octave wide: detailed, like Logic's, without the bins' noise */
+            float hz = F_LO * powf(F_HI / F_LO, (float)k / (NH > 1 ? NH - 1 : 1)), b0 = hz * 0.971f / binhz, b1 = hz * 1.029f / binhz, pw = 0.0f, n = 0.0f;
+            if (b1 - b0 < 1.5f) {                                  /* bins wider than that: between the two nearest */
+                float x = hz / binhz; int i = (int)x; x -= i;
                 pw = (re[i] * re[i] + im[i] * im[i]) * (1 - x) + (re[i + 1] * re[i + 1] + im[i + 1] * im[i + 1]) * x;
-            } else
-                for (int i = (int)b0; i <= (int)b1 && i < FFT_N / 2; ++i) pw = fmaxf(pw, re[i] * re[i] + im[i] * im[i]);
-            float db = 10.0f * log10f(pw * norm * norm + 1e-20f);
-            p->fn_db[k] = fmaxf(db, p->fn_db[k] - 2.5f);
-            moved |= put(p->fn[k], fine_y(roundf((p->fn_db[k] / -BAR_FLOOR + 1.0f) * FINE_H / 3) * 3 / FINE_H));   /* 3 px steps */
+            } else {
+                for (int i = (int)ceilf(b0); i <= (int)b1 && i < FFT_N / 2; ++i) { pw += re[i] * re[i] + im[i] * im[i]; n += 1.0f; }
+                pw = 2.0f * pw / fmaxf(n, 1.0f);                   /* (a sine's power spreads over ~2 bins in the Hann window) */
+            }
+            float db = 10.0f * log10f(pw * norm * norm + 1e-20f), was = p->fn_db[k];
+            p->fn_db[k] = db > was ? was + AN_RISE * (db - was) : fmaxf(db, was - AN_FALL);
+            if (put(p->fn[k], fine_y(roundf(clampf(p->fn_db[k] / -BAR_FLOOR + 1.0f, 0, 1) * FINE_H / AN_STEP) * AN_STEP / FINE_H))) { moved = true; ++p->an_moved; }
         }
-        if (moved) ++p->display_rev;
+        if (moved) __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED);
         return;
     }
     for (int k = 0; k < NBAR; ++k) {
@@ -763,7 +855,7 @@ static void update_analyzer(Shapey *p)
         int v = (int)lrintf(clampf((p->bar_db[k] - BAR_FLOOR) / -BAR_FLOOR * BAR_STEPS, 0, BAR_STEPS));
         if (v != p->bar[k]) { p->bar[k] = v; moved = true; }
     }
-    if (moved) ++p->display_rev;
+    if (moved) __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED);
 }
 
 static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frames)
@@ -782,7 +874,7 @@ static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frame
         p->pad_down = 0;
     }
     if (p->pad_hold > 0 && --p->pad_hold == 0) { xy_event(p, "up 0 0"); p->pad_rx = p->pad_ry = -1; }
-    if (p->touch_hold > 0 && --p->touch_hold == 0 && p->touch) { p->touch = 0; ++p->display_rev; }
+    if (p->touch_hold > 0 && --p->touch_hold == 0 && p->touch) { p->touch = 0; __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED); }
     {
         int g = 0;
         if (p->grab_hold > 0) {
@@ -790,11 +882,14 @@ static void process(void *inst, const int16_t *in_lr, int16_t *out_lr, int frame
             g = (int)(NDOT * clampf(p->b[p->sel].pos, 0, 999.9f) / 1000.0f) + 1;
             if (LANES) g += p->sel * NDOT;                          /* a lane per band: the glow goes on the band's own lane */
         }
-        if (g != p->grab) { p->grab = g; ++p->display_rev; }
+        if (g != p->grab) { p->grab = g; __atomic_add_fetch(&p->display_rev, 1, __ATOMIC_RELAXED); }
     }
     if (p->curve_wait > 0) --p->curve_wait;
-    if (p->curve_dirty && p->curve_wait == 0) { p->curve_dirty = 0; p->curve_wait = 3; update_curve(p); }
-    if (p->analyzer && ++p->an_wait >= AN_BLOCKS) { p->an_wait = 0; update_analyzer(p); }
+    if (p->curve_dirty && p->curve_wait == 0) {
+        p->curve_dirty = 0;
+        update_curve(p);
+        p->curve_wait = 3 + (int)(p->fine_moved / CURVE_BUDGET * SR / 128);   /* (blocks) */
+    }
 
     const int SUB = 8;                           /* coefficients follow the glide every 8 samples */
     const float k = 1.0f - expf(-(float)SUB / (0.02f * SR));          /* ~20 ms glide */

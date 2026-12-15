@@ -10,6 +10,7 @@ renames it and writes its value), and Q. Each band keeps its gain and its slope 
 back loses nothing.
 """
 import json
+import re
 import math
 import os
 
@@ -67,7 +68,10 @@ def params(nb):
         P.append({"key": "b%d_x" % i, "name": "GAIN" if has_gain(t) else "SLOPE", "min": 0, "max": 480,
                   "default": x_value(t), "dynamic_name": True, "dynamic_display": True})
         P.append({"key": "b%d_q" % i, "name": "Q", "min": 0, "max": 100, "default": q_pos(default_q(t)), "dynamic_display": True})
-    P += [{"key": "master", "name": "Master", "min": -24, "max": 24, "default": 0, "dynamic_display": True},
+        # what a DAW lists and automates ("host"): the skin's values are skin_post.py's, so the toolchain can't tell by itself
+        for q in P[-5:]:
+            q["host"] = True
+    P += [{"key": "master", "name": "Master", "min": -24, "max": 24, "default": 0, "dynamic_display": True, "host": True},
           {"key": "bypass", "name": "Bypass", "min": 0, "max": 1, "default": 0, "display": "int"},
           {"key": "theme", "name": "Theme", "options": ["Grey", "Classic", "White", "Silver"], "default": "Grey", "qlink_ticks": 3},
           {"key": "theme_prev", "name": "Theme <", "momentary": True},
@@ -90,14 +94,20 @@ def params(nb):
     # desktop only: the plugin window's mouse on the graph, as text to the engine ("down x y" ...; vst.json desktop_items)
     P += [{"key": "xy", "name": "Graph Mouse", "min": 0, "max": 1, "default": 0, "display": "string", "poll": False}]
     # the XYPad over the graph on the MPC: the finger's place (0..1 across, 0..1 up); reads back as the selected point
-    P += [{"key": "px", "name": "Point X", "min": 0, "max": 1, "default": 0.5, "automatable": False},
+    P += [{"key": "px", "name": "Point X", "min": 0, "max": 1, "default": 0.5, "automatable": False, "host": False},
           {"key": "py", "name": "Point Y", "min": 0, "max": 1, "default": 0.5, "automatable": False}]
     # each band's point's height on the graph (0 = -18 dB .. 1 = +18; gainless types sit at 0 dB)
     P += [{"key": "dy_%d" % i, "name": "Band %d Height" % i, "min": 0, "max": 1, "default": 0.5, "automatable": False}
           for i in range(1, nb + 1)]
-    # the fine graph on the MPC (the engine's SHAPEY_FINE): the curve, the selected band's shape, the analyzer; 0..1 heights
-    for key, name, n, d in (("k", "Curve Bar", FINE, 0.5), ("e", "Band Bar", FINE // 2, 0.5), ("n", "Spectrum Bar", FINE // 2, 0)):
+    # the fine graph on the MPC (the engine's SHAPEY_FINE): the curve and the selected band's shape at every column's edge, and the
+    # analyzer; 0..1 heights
+    for key, name, n, d in (("k", "Curve", FINE + 1, 0.5), ("e", "Band Curve", FINE + 1, 0.5), ("n", "Spectrum", FINE // 2 + 1, 0)):
         P += [{"key": "%s%d" % (key, c), "name": "%s %d" % (name, c + 1), "min": 0, "max": 1, "default": d, "automatable": False} for c in range(n)]
+    # the times of the SDK envelopes that draw the curve: all the same, so its points are evenly spaced
+    P += [{"key": "step", "name": "Curve Step", "min": 0, "max": 1, "default": 1, "automatable": False, "poll": False}]
+    for q in P:                      # the old pictures' values stand still: not read 30 times a second
+        if re.match(r"(c|a)\d+$|(dot_\d+|touch|grab|mark)$", q["key"]):
+            q["poll"] = False
     return P
 
 

@@ -27,19 +27,19 @@
 <rect x="6" y="60" width="1268" height="566" rx="12" fill="none" stroke="url(#bevel)" stroke-width="2"/>
 <rect x="12" y="66" width="1256" height="554" rx="8" fill="url(#scr)"/>
 <rect x="12" y="66" width="1256" height="554" rx="8" fill="url(#inset)"/>
-<path d="M72 397.5H1224" stroke="#fff" stroke-opacity="0.08"/>
-<path d="M72 350.3H1224" stroke="#fff" stroke-opacity="0.08"/>
-<text x="64" y="350.3" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">-12</text>
-<path d="M72 303.2H1224" stroke="#fff" stroke-opacity="0.08"/>
-<text x="64" y="303.2" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">-6</text>
+<path d="M72 400.0H1224" stroke="#fff" stroke-opacity="0.08"/>
+<path d="M72 352.0H1224" stroke="#fff" stroke-opacity="0.08"/>
+<text x="64" y="352.0" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">-12</text>
+<path d="M72 304.0H1224" stroke="#fff" stroke-opacity="0.08"/>
+<text x="64" y="304.0" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">-6</text>
 <path d="M72 256.0H1224" stroke="#fff" stroke-opacity="0.28"/>
 <text x="64" y="256.0" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">0</text>
-<path d="M72 208.8H1224" stroke="#fff" stroke-opacity="0.08"/>
-<text x="64" y="208.8" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">+6</text>
-<path d="M72 161.7H1224" stroke="#fff" stroke-opacity="0.08"/>
-<text x="64" y="161.7" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">+12</text>
-<path d="M72 114.5H1224" stroke="#fff" stroke-opacity="0.08"/>
-<text x="64" y="114.5" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">+18</text>
+<path d="M72 208.0H1224" stroke="#fff" stroke-opacity="0.08"/>
+<text x="64" y="208.0" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">+6</text>
+<path d="M72 160.0H1224" stroke="#fff" stroke-opacity="0.08"/>
+<text x="64" y="160.0" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">+12</text>
+<path d="M72 112.0H1224" stroke="#fff" stroke-opacity="0.08"/>
+<text x="64" y="112.0" text-anchor="end" dominant-baseline="central" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">+18</text>
 <path d="M72.0 112V400" stroke="#fff" stroke-opacity="0.06"/>
 <text x="72.0" y="420" text-anchor="middle" style="font-family:'Titillium Web',sans-serif;font-weight:600;font-size:20px" fill="#b3bdca">20</text>
 <path d="M224.8 112V400" stroke="#fff" stroke-opacity="0.06"/>

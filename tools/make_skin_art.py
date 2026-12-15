@@ -216,7 +216,7 @@ def plot_x(hz):
 
 
 def plot_y(db):
-    return PLOT_Y + 2.5 + (PLOT_H - 5) * (CURVE_DB - db) / (2 * CURVE_DB)
+    return PLOT_Y + PLOT_H * (CURVE_DB - db) / (2 * CURVE_DB)
 
 
 def band_x(i):
@@ -346,14 +346,8 @@ def ring_svg():
             % (w, w, w / 2, w / 2, w / 2 - 2))
 
 
-def line_svg():
-    """one column of the curve's line"""
-    w = NCOL * COL_W // FINE
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="3"><rect width="%d" height="3" fill="#dcebff"/></svg>' % (w, w)
-
-
 # ---------------------------------------------------------------- what skin_post.py adds to the built skin: parts of Akai's SDK
-# the layout file has no word for (docs/ui-reference.md 6.1 ColourBar and TrackAndThumb sliders, 6.2 ValueSlider, 6.14 XYPad)
+# the layout file has no word for (docs/ui-reference.md 6.1 ColourBar sliders, 6.2 ValueSlider, 6.13 Envelope, 6.14 XYPad)
 def extra():
     """{"defs": [..], "kids": [..]} by parameter key ("$key"); skin_post.py puts the numbers in. All of it goes under the
     graph's touch pad, which therefore takes every touch on the graph"""
@@ -361,22 +355,57 @@ def extra():
     P = [q["key"] for q in _json.load(open(os.path.join(VST, "params.json")))["params"]]
     par = lambda k: "Parameter %d" % P.index(k)
     W, y, h = NCOL * COL_W, PLOT_Y, PLOT_H
+    CLEAR = "00000000"
     def bar(k, c, n, colour, bip):               # MPC draws a ColourBar 2 px inside its box on every side (measured on a Live II)
         return {"b": (c * W // n, 0, W // n + 4, h + 4), "type": "Slider", "data": {
             "version": 2, "sliderType": "ColourBar", "direction": "Vertical", "backgroundColour": "00000000",
             "outlineColour": "00000000", "valueColour": colour, "isBipolar": bip, "handleName": par("%s%d" % (k, c))}}
+    def edge(k, c, colour):                      # a bar around a column's edge; the first and the last are half as wide
+        cw, x0 = W // FINE, max(0, c * W // FINE - W // FINE // 2)
+        b = bar(k, c, FINE, colour, True)
+        b["b"] = (x0, 0, min(W, c * W // FINE + cw // 2) - x0 + 4, h + 4)
+        return b
+    # the curve's line: Akai's "Pitch" envelope (ui-reference.md 6.13) draws one through its levels. Measured on a Live II, with
+    # every time at 1: it starts 2 px inside its box on every side, then five stretches of (width - 7) / 5 px, the fourth always
+    # flat. So a piece shows its first three (four values), and only the middle of them: the pieces overlap and are cut where
+    # both draw the same straight line, which hides the joins
+    levels = ("Level1", "Level2", "Level3", "Sustain", "Level5")
+    def envelope(colour, width):
+        return {"type": "Envelope", "data": dict(
+            [("version", 1), ("envelopeType", "Pitch"), ("envelopeStyle", "WithoutHeader"), ("envelopeName", "Curve"),
+             ("backgroundColour", CLEAR), ("scaleColour", CLEAR), ("lineColour", colour), ("fillColour", CLEAR), ("highlightColour", CLEAR),
+             ("lineWidth", width), ("handleWidth", 0), ("handleHeight", 0), ("handleShape", "Circle"), ("handleLineWidth", 0),
+             ("handleLineColour", CLEAR), ("handleFillColour", CLEAR), ("handleTextColour", CLEAR), ("handleLineWidthOnPressed", 0),
+             ("handleLineColourOnPressed", CLEAR), ("handleFillColourOnPressed", CLEAR), ("handleTextColourOnPressed", CLEAR),
+             ("handleArrowLineColourOnPressed", CLEAR), ("handleArrowFillColourOnPressed", CLEAR)]
+            + [("pitchEnvelope%sHandle" % s, par("step") if s in ("Delay", "Attack", "Decay", "Release") else "L%d" % min(3, levels.index(s)))
+               for s in ("Level1", "Delay", "Level2", "Attack", "Level3", "Decay", "Sustain", "Release", "Level5")]
+            + [("forceHideShapeHandles", True), ("forceCurveShape", 0.5), ("curveType", "Quadratic")])}
+    def line(name, key, n, colour, width, when=()):
+        """a line through n + 1 values, key0 .. key<n> (definitions, page parts)"""
+        cw = W // n
+        d = [{"key": name + "0", "size": (5 * cw // 2, h + 4), "kids": [dict(envelope(colour, width), b=(-2, 0, 5 * cw + 7, h + 4))]},
+             {"key": name, "size": (2 * cw, h + 4), "kids": [dict(envelope(colour, width), b=(-2 - cw // 2, 0, 5 * cw + 7, h + 4))]}]
+        k = []
+        for c in range(0, n - 1, 2):                 # the piece from value c: shown from half a column in to half a column before its end
+            a, b = c * cw + (cw // 2 if c else 0), min(W, c * cw + 5 * cw // 2)
+            k.append({"b": (PLOT_X + a, y - 2, b - a, h + 4), "type": name if c else name + "0", "when": list(when),
+                      "map": [("L%d" % q, par("%s%d" % (key, min(n, c + q)))) for q in range(4)]})
+        return d, k
     box = (PLOT_X - 2, y - 2, W + 4, h + 4)
     # the analyzer (only while it's on: an empty bar still draws a pixel or two), then the curve's fill
-    defs = [{"key": "spAnalyzer", "size": box[2:], "kids": [bar("n", c, FINE // 2, "2e8fb4e8", False) for c in range(FINE // 2)]},
-            {"key": "spCurve", "size": box[2:], "kids": [bar("k", c, FINE, "667fb2e6", True) for c in range(FINE)]}]
-    kids = [{"b": box, "type": "spAnalyzer", "when": ["IndexedEnabling/1/2/" + par("analyzer")]}, {"b": box, "type": "spCurve"}]
+    on = ["IndexedEnabling/1/2/" + par("analyzer")]
+    # the analyzer as Logic's Channel EQ draws it: a thin, detailed line, no fill
+    an_defs, an_line = line("spAnLine", "n", FINE // 2, "c8b9adbd", 2, on)
+    curve_defs, segs = line("spSeg", "k", FINE, "ffdcebff", 4)
+    # no fill under the whole curve (as Logic's and FabFilter's): each of its values costs MPC screen work that, on a Live II,
+    # took audio blocks while dragging (2026-12-14); the selected band's own fill stays
+    defs = an_defs + curve_defs
+    kids = list(an_line)
     for i, (_, _, col) in enumerate(BANDS):      # the selected band's shape: one set of bars per colour, only its own shown
-        defs.append({"key": "spShape%d" % i, "size": box[2:], "kids": [
-            bar("e", c, FINE // 2, "66" + col[1:], True) for c in range(FINE // 2)]})
+        defs.append({"key": "spShape%d" % i, "size": box[2:], "kids": [edge("e", c, "66" + col[1:]) for c in range(FINE + 1)]})
         kids.append({"b": box, "type": "spShape%d" % i, "when": ["IndexedEnabling/%d/%d/%s" % (i, NB, par("sel"))]})
-    kids += [{"b": (PLOT_X + c * W // FINE, y, W // FINE, h), "type": "Slider", "data": {
-        "version": 4, "sliderType": "TrackAndThumb", "direction": "Vertical", "thumbImage": "sp_line.png", "thumbTrackVisible": False,
-        "revealedImage": "", "revealType": "Normal", "handleName": par("k%d" % c)}} for c in range(FINE)]
+    kids += segs
     for i in range(NB):
         on = "IndexedEnabling/1/2/" + par("b%d_on" % (i + 1))
         # (an XYPad keeps its whole picture inside its box: the box is half a picture bigger all round, so the middle lands right)
@@ -399,7 +428,7 @@ def extra():
         value("spMaster%d" % n, "ff" + t["ink"].lstrip("#"), (134, 44))
         kids.append({"b": (MASTER[0] - 92, 7, 134, 44), "type": "spMaster%d" % n, "name": "MASTER", "handle": par("master"), "focus": True,
                      "when": ["IndexedEnabling/%d/%d/%s" % (n, len(THEMES), par("theme"))]})
-    return {"defs": defs, "kids": kids, "images": ["sp_line.png", "sp_ring.png"] + ["sp_point_%d.png" % (i + 1) for i in range(NB)]}
+    return {"defs": defs, "kids": kids, "images": ["sp_ring.png"] + ["sp_point_%d.png" % (i + 1) for i in range(NB)]}
 
 
 # ---------------------------------------------------------------- layout.conf
@@ -518,7 +547,6 @@ def main():
     cw, ch = NCOL * COL_W + DOT + 8, PLOT_H + DOT + 8
     add("cover.png", '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><rect width="%d" height="%d" fill="#fff" opacity=".006"/></svg>' % (cw, ch, cw, ch), cw, ch)
     add("sp_ring.png", ring_svg(), DOT + 8, DOT + 8)
-    add("sp_line.png", line_svg(), NCOL * COL_W // FINE, 3)
     add("blank.png", '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"/>' % (COL_PITCH - 8, VALS_H), COL_PITCH - 8, VALS_H)
     add("lane.png", '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"/>' % (NCOL * COL_W, 26 * LANE_FRAMES), NCOL * COL_W, 26 * LANE_FRAMES)
     for on in (0, 1):

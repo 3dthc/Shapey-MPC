@@ -37,7 +37,7 @@ def sub(type_, data, box, handles=(), when=(), name=None, focus="No"):
 def place(k):
     if "data" in k:
         return sub(k["type"], k["data"], k["b"], when=k.get("when", ()))
-    return sub(k["type"], {"version": 1, "handleName": "Data"}, k["b"], [("Data", k["handle"])] if "handle" in k else (), k.get("when", ()),
+    return sub(k["type"], {"version": 1, "handleName": "Data"}, k["b"], k.get("map") or ([("Data", k["handle"])] if "handle" in k else ()), k.get("when", ()),
                k.get("name"), "Yes" if k.get("focus") else "No")
 
 
