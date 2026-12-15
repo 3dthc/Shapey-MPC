@@ -22,17 +22,17 @@ on:
 
 jobs:
   vst:
-    uses: 3dthc/mpc-vst-plugins/.github/workflows/vst-release.yml@860807012d78a1b997863fae618f72d0da5945d1
+    uses: 3dthc/mpc-vst-plugins/.github/workflows/vst-release.yml@78724c32e210fa6ecfcc458a61a885dbf49f988a
     permissions: { contents: write }
     secrets: inherit   # optional Apple signing/notarization (mpc-vst-plugins docs/DESKTOP_VST3.md)
     with:
       tag: ${{ inputs.plugin }}-vst-v${{ inputs.version }}
       version: ${{ inputs.version }}
-      tools_ref: 860807012d78a1b997863fae618f72d0da5945d1
+      tools_ref: 78724c32e210fa6ecfcc458a61a885dbf49f988a
       vst_dir: ${{ inputs.plugin == 'shapey-eq' && 'vst' || 'vst5' }}
       build: '"$MPC_VST/tools/build_port.sh" ${{ inputs.plugin == ''shapey-eq'' && ''vst'' || ''vst5'' }}/vst.json'
       host_test: '"$MPC_VST/tools/test_port.sh" ${{ inputs.plugin == ''shapey-eq'' && ''vst'' || ''vst5'' }}/vst.json'
-      about: ${{ inputs.plugin == 'shapey-eq' && 'An 8-band parametric EQ you shape by touch, with a live analyzer.' || 'A 5-band parametric EQ you shape by touch, every band on its own lane, with a live analyzer.' }}
+      about: ${{ inputs.plugin == 'shapey-eq' && 'An 8-band parametric EQ you shape by touch, with a live analyzer.' || 'A 5-band parametric EQ you shape by touch, with a live analyzer.' }}
       plugin_id: ${{ inputs.plugin }}
       license: MIT
       dry_run: ${{ inputs.dry_run }}
