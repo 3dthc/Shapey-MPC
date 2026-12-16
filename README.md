@@ -11,18 +11,18 @@ plugins with their own releases**. Install either one or both; they show up in t
 | ![Shapey EQ](docs/shapey-eq.png) | ![Shapey 5-Band EQ](docs/shapey-5-band-eq.png) |
 
 ## What they do
-- **Shape the curve by touch.** Tap or drag on the graph: the selected band jumps to that frequency and gain. The selected band is
-  the last one you touched (its column, its knobs, its TYPE or its dot).
-- **Numbered dots** in each band's colour sit under the curve at their frequencies. Drag one left and right to move its band.
-  - Shapey EQ: one shared lane. It moves the selected band.
-  - Shapey 5-Band EQ: every band has its own lane, so any dot can be dragged straight away. A slimmer header gives it a taller curve.
+- **Drag the numbered points.** Each band is a point on the graph in its own colour. Grab one and move it anywhere: left and right for
+  frequency, up and down for gain, both at once. Touch an empty spot and the selected band jumps there.
+- **A smooth, filled curve**, with the selected band's own shape in its colour.
+- **Big values underneath:** type, frequency, gain (or slope) and Q for every band, in text you can read while standing. Drag a value up or
+  down to change it, or tap the type to pick another. The icons on top switch bands on and off.
 - **Any band, any type:** Bell, Low Shelf, High Shelf, Low Cut, High Cut, Notch or Band Pass.
-  - The second knob follows the type: GAIN for bells and shelves, SLOPE (6/12/24/48 dB per octave) for cuts, none for notch and band pass.
+  - The value under the frequency follows the type: gain for bells and shelves, slope (6/12/24/48 dB per octave) for cuts, none for notch and band pass.
   - Each band keeps its gain and its slope separately, so switching a type and back loses nothing.
   - A type change fades the band out and back in, so there's no click.
 - **Live analyzer** (switchable) behind the curve, showing the sound after the EQ.
-- Zero latency, smooth (click-free) knob moves, master gain, bypass, presets in MPC's own preset menu, four colour themes and
-  Q-Link pages.
+- Zero latency, smooth (click-free) changes, master gain, bypass, presets in MPC's own preset menu, four colour themes and
+  a Q-Link page.
 
 Default bands:
 - **Shapey EQ:** Low Cut, Low Shelf, Bell 1-4, High Shelf, High Cut.
@@ -38,7 +38,7 @@ so it is for modded units. Gen1 devices (MPC Live/One/X/Key 61/Force); tested on
 
 ## On a computer (MPC Desktop, Logic Pro, DAWs)
 
-Each release also has Shapey EQ and Shapey 5-Band EQ for a computer, with the same sound and touchscreen skin. A project saved on the MPC opens in MPC Desktop (controller mode) with the plugin in place.
+Each release also has Shapey EQ and Shapey 5-Band EQ for a computer, with the same sound and touchscreen skin. Drag the points with the mouse; the wheel over the graph changes the selected band's Q (a cut's slope). A project saved on the MPC opens in MPC Desktop (controller mode) with the plugin in place.
 
 
 ### Installing on macOS (Audio Unit and VST3)

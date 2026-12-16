@@ -155,45 +155,6 @@ def arrow_svg(t, side, pressed):
 FRAMES = 128
 
 
-def knob_strip_svg(slug, t, r):
-    """128 knob positions stacked top to bottom, each in a (2r+8)-pixel square (the renderer's knob box): value arc with a
-    soft glow, a bevelled rim, a domed face lit from above, and a pointer. The light stays put while the pointer turns."""
-    s = 2 * r + 8
-    sw = max(2.5, r / 11)
-    R = r + 4 - sw / 2 - 1.5
-    fr = r - sw - 2.5                                   # rim radius
-    o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">' % (s, s * FRAMES, s, s * FRAMES),
-         '<defs><radialGradient id="kf" cx=".42" cy=".3" r=".85"><stop stop-color="%s"/><stop offset="1" stop-color="%s"/></radialGradient>' % t["kface"],
-         '<linearGradient id="rim" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".45"/><stop offset=".5" stop-color="#fff" stop-opacity=".05"/>'
-         '<stop offset="1" stop-color="#000" stop-opacity=".5"/></linearGradient>',
-         '<radialGradient id="spec" cx=".5" cy=".5" r=".5"><stop stop-color="#fff" stop-opacity=".38"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>',
-         '<filter id="sh" x="-30%%" y="-30%%" width="160%%" height="170%%"><feDropShadow dx="0" dy="%g" stdDeviation="%g" flood-opacity=".6"/></filter>' % (max(1.5, r / 20), max(1.5, r / 18)),
-         '<filter id="ag" x="-30%%" y="-30%%" width="160%%" height="160%%"><feGaussianBlur stdDeviation="%g"/></filter></defs>' % max(1.2, r / 22)]
-    pt = lambda cx, cy, a, rad: (cx + rad * math.sin(math.radians(a)), cy - rad * math.cos(math.radians(a)))
-    for k in range(FRAMES):
-        cx, cy = s / 2, s / 2 + k * s
-        a1 = -135 + 270 * k / (FRAMES - 1)
-        sx, sy = pt(cx, cy, -135, R)
-        ex, ey = pt(cx, cy, 135, R)
-        o.append('<path d="M%.2f %.2fA%g %g 0 1 1 %.2f %.2f" fill="none" stroke="%s" stroke-width="%g" stroke-linecap="round"/>' % (
-            sx, sy, R, R, ex, ey, t["ktrack"], sw))
-        if k:
-            vx, vy = pt(cx, cy, a1, R)
-            arc = 'd="M%.2f %.2fA%g %g 0 %d 1 %.2f %.2f" fill="none" stroke="%s" stroke-linecap="round"' % (
-                sx, sy, R, R, 1 if a1 + 135 > 180 else 0, vx, vy, t["karc"])
-            o.append('<path %s stroke-width="%g" opacity=".55" filter="url(#ag)"/>' % (arc, sw * 1.8))
-            o.append('<path %s stroke-width="%g"/>' % (arc, sw))
-        o.append('<circle cx="%g" cy="%g" r="%g" fill="url(#kf)" filter="url(#sh)"/>' % (cx, cy, fr))
-        o.append('<circle cx="%g" cy="%g" r="%g" fill="none" stroke="url(#rim)" stroke-width="%g"/>' % (cx, cy, fr - max(1, r / 40), max(1.2, r / 28)))
-        o.append('<circle cx="%g" cy="%g" r="%g" fill="url(#kf)"/>' % (cx, cy, fr * .78))
-        o.append('<ellipse cx="%g" cy="%g" rx="%g" ry="%g" fill="url(#spec)"/>' % (cx - fr * .18, cy - fr * .38, fr * .55, fr * .32))
-        p0, p1 = pt(cx, cy, a1, fr * .30), pt(cx, cy, a1, fr * .86)
-        o.append('<line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="%g" stroke-linecap="round"/>' % (
-            p0[0], p0[1], p1[0], p1[1], t["kpointer"], max(2, r / 10)))
-    o.append("</svg>")
-    return "\n".join(o), s, s * FRAMES
-
-
 def render_pngs(items):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
@@ -246,7 +207,7 @@ FREQ_NS, FREQ_VS, SMALL_NS, SMALL_VS = 28, 32, 28, 28   # knob name / value text
 def knob_box(r, ns, vs):
     """height of a knob's touch box (picture, name, value) as the skin builder lays it out"""
     return 2 * r + 15 + round(1.2 * (ns + vs))
-SCREEN = ("#0b0e13", "#151a22")                          # the graph is a dark display in every theme
+SCREEN = ("#111722", "#1a2331")                          # the graph is a dark display in every theme
 CURVE = "#eaf4ff"
 
 
@@ -255,7 +216,7 @@ def plot_x(hz):
 
 
 def plot_y(db):
-    return PLOT_Y + 2.5 + (PLOT_H - 5) * (CURVE_DB - db) / (2 * CURVE_DB)
+    return PLOT_Y + PLOT_H * (CURVE_DB - db) / (2 * CURVE_DB)
 
 
 def band_x(i):
@@ -281,18 +242,11 @@ def background(slug, t):
     o.append('<rect width="1280" height="%d" fill="url(#gloss)" opacity=".7"/>' % (HDR_H * 34 // 80))
     o.append('<path d="M0 .5H1280" stroke="#fff" stroke-opacity=".18"/><path d="M0 %gH1280" stroke="#000" stroke-opacity=".45"/>' % (HDR_H - .5))
     mx, my = MASTER
-    if NB == 5:   # one row: title, then the labels beside their controls
+    if True:      # one row: title, then the labels beside their controls
         o.append('<text x="24" y="%d" dominant-baseline="central" style="%s;font-weight:700;font-size:30px" fill="%s">SHAPEY</text>' % (HDR_H // 2, TF, t["ink"]))
         o.append('<text x="150" y="%d" dominant-baseline="central" style="%s;font-weight:600;font-size:15px;letter-spacing:2px" fill="%s">%s</text>' % (HDR_H // 2 + 1, TF, t["sub"], TITLE_SUB))
         for label, x in (("MASTER", mx - 96 - 82), ("THEME", THEME_SEL[0] - 62)):
             o.append('<text x="%d" y="%d" dominant-baseline="central" style="%s;font-weight:600;font-size:15px;letter-spacing:2px" fill="%s">%s</text>' % (x, HDR_H // 2 + 1, TF, t["dim"], label))
-    else:
-        o.append('<text x="30" y="44" textLength="%d" lengthAdjust="spacing" style="%s;font-weight:700;font-size:36px" fill="%s">SHAPEY</text>' % (TITLE_W, TF, t["ink"]))
-        o.append('<text x="31" y="66" textLength="%d" lengthAdjust="spacing" style="%s;font-weight:600;font-size:14px" fill="%s">%s</text>' % (TITLE_W - 1, TF, t["sub"], TITLE_SUB))
-        # master: the knob and its value, no field
-        o.append('<text x="%d" y="%d" style="%s;font-weight:600;font-size:15px;letter-spacing:2px" fill="%s">MASTER</text>' % (mx - 98, SEL_Y - 7, TF, t["dim"]))
-        for label, x, w in (("THEME", THEME_SEL[0], THEME_SEL[1]),):
-            o.append('<text x="%d" y="%d" style="%s;font-weight:600;font-size:15px;letter-spacing:2px" fill="%s">%s</text>' % (x + 2, SEL_Y - 7, TF, t["dim"], label))
     for x, w in (THEME_SEL,):                           # (the master knob and its value sit on the header itself)
         o.append('<rect x="%g" y="%g" width="%d" height="%d" rx="8" fill="%s"/>' % (x, SEL_Y, w, SEL_H, t["field"]))
         o.append('<rect x="%g" y="%g" width="%d" height="%d" rx="8" fill="url(#inset)"/>' % (x, SEL_Y, w, SEL_H))
@@ -310,107 +264,26 @@ def background(slug, t):
     for db in range(-18, 19, 6):
         y = plot_y(db)
         o.append('<path d="M%d %.1fH%d" stroke="#fff" stroke-opacity="%g"/>' % (x0, y, x1, .28 if db == 0 else .08))
-        o.append('<text x="%d" y="%.1f" text-anchor="end" dominant-baseline="central" style="%s;font-weight:600;font-size:14px" fill="#8793a3">%s</text>' % (
+        if db > -CURVE_DB:   # (no -18: it would sit on the 20 Hz label in the corner)
+            o.append('<text x="%d" y="%.1f" text-anchor="end" dominant-baseline="central" style="%s;font-weight:600;font-size:20px" fill="#b3bdca">%s</text>' % (
             x0 - 8, y, TF, ("%+d" % db) if db else "0"))
     for hz, lab in ((20, "20"), (50, "50"), (100, "100"), (200, "200"), (500, "500"), (1000, "1k"), (2000, "2k"),
                     (5000, "5k"), (10000, "10k"), (20000, "20k")):
         x = plot_x(hz)
         o.append('<path d="M%.1f %dV%d" stroke="#fff" stroke-opacity="%g"/>' % (x, PLOT_Y, PLOT_Y + PLOT_H, .12 if lab in ("100", "1k", "10k") else .06))
-        o.append('<text x="%.1f" y="%d" text-anchor="middle" style="%s;font-weight:600;font-size:14px" fill="#8793a3">%s</text>' % (
-            x, LANE_Y + NLANES * LANE_H + 12 + (4 if NLANES > 1 else 0), TF, lab))
+        o.append('<text x="%.1f" y="%d" text-anchor="middle" style="%s;font-weight:600;font-size:20px" fill="#b3bdca">%s</text>' % (
+            x, PLOT_Y + PLOT_H + 20, TF, lab))
     for hz in (30, 40, 60, 70, 80, 90, 300, 400, 600, 700, 800, 900, 3000, 4000, 6000, 7000, 8000, 9000):
         x = plot_x(hz)
         o.append('<path d="M%.1f %dV%d" stroke="#fff" stroke-opacity=".03"/>' % (x, PLOT_Y, PLOT_Y + PLOT_H))
-    if NLANES == 1:   # the dots' lane: a slightly lighter groove
-        o.append('<rect x="%d" y="%d" width="%d" height="%d" rx="%d" fill="#ffffff" opacity=".035"/>' % (x0 - 4, LANE_Y, x1 - x0 + 8, LANE_H, LANE_H // 2))
-        o.append('<path d="M%d %gH%d" stroke="#ffffff" stroke-opacity=".10" stroke-dasharray="2 6"/>' % (x0, LANE_Y + LANE_H / 2, x1))
-    else:             # a lane per band, tinted in its colour and numbered
-        for i, (name, kind, col) in enumerate(BANDS):
-            y = LANE_Y + i * LANE_H
-            o.append('<rect x="%d" y="%d" width="%d" height="%d" rx="%d" fill="%s" opacity=".08"/>' % (x0 - 4, y + 2, x1 - x0 + 8, LANE_H - 4, (LANE_H - 4) // 2, col))
-            o.append('<path d="M%d %gH%d" stroke="%s" stroke-opacity=".28" stroke-dasharray="2 6"/>' % (x0, y + LANE_H / 2, x1, col))
-            o.append('<text x="%d" y="%g" text-anchor="end" dominant-baseline="central" style="%s;font-weight:700;font-size:14px" fill="%s">%d</text>' % (
-                x0 - 10, y + LANE_H / 2, TF, col, i + 1))
     # glass sheen over the screen
     o.append('<rect x="%d" y="%d" width="%d" height="%d" rx="8" fill="url(#glass)" opacity=".35"/>' % (gx + 6, gy + 6, gw - 12, (gh - 12) // 2))
 
-    # band columns
-    for i, (name, kind, col) in enumerate(BANDS):
-        x = band_x(i)
-        p = "M%g %dH%gA8 8 0 0 1 %g %dV%dA8 8 0 0 1 %g %dH%gA8 8 0 0 1 %g %dV%dA8 8 0 0 1 %g %dZ" % (
-            x + 10, COLS_Y, x + COL_PITCH - 12, x + COL_PITCH - 4, COLS_Y + 8, COLS_Y + COLS_H - 8, x + COL_PITCH - 12, COLS_Y + COLS_H,
-            x + 10, x + 2, COLS_Y + COLS_H - 8, COLS_Y + 8, x + 10, COLS_Y)
-        o.append(panel(p, t, fin))
-        o.append('<path d="M%g %dH%g" stroke="%s" stroke-width="3" stroke-linecap="round" opacity=".9"/>' % (x + 16, COLS_Y + 1.5, x + COL_PITCH - 18, col))
     o.append("</svg>")
     return "\n".join(o)
 
 
 # ---------------------------------------------------------------- pictures
-def power_svg(colour, on):
-    """a band's on/off switch: a round button with a power symbol, glowing in the band's colour when on"""
-    w = h = POWER_W
-    c = w / 2
-    ink = colour if on else "#5d6570"
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs>'
-            '<filter id="g" x="-50%%" y="-50%%" width="200%%" height="200%%"><feGaussianBlur stdDeviation="2.2"/></filter>'
-            '<linearGradient id="f" x2="0" y2="1"><stop stop-color="#262b33"/><stop offset="1" stop-color="#11141a"/></linearGradient></defs>'
-            '<circle cx="%g" cy="%g" r="%g" fill="url(#f)" stroke="%s" stroke-opacity="%g" stroke-width="1.5"/>'
-            '<g fill="none" stroke="%s" stroke-width="2.4" stroke-linecap="round" %s>'
-            '<path d="M%g %g A7 7 0 1 0 %g %g"/><path d="M%g %gV%g"/></g>'
-            '<g fill="none" stroke="%s" stroke-width="2.4" stroke-linecap="round">'
-            '<path d="M%g %g A7 7 0 1 0 %g %g"/><path d="M%g %gV%g"/></g></svg>') % (
-        w, h, c, c, c - 1.5, ink, .9 if on else .25,
-        colour, 'filter="url(#g)" opacity="%g"' % (.9 if on else 0),
-        c - 4.6, c - 4.4, c + 4.6, c - 4.4, c, c - 9, c - 1,
-        ink, c - 4.6, c - 4.4, c + 4.6, c - 4.4, c, c - 9, c - 1)
-
-
-def pill_svg(name, colour, selected):
-    """a band's TYPE field (MPC writes the type in it): outlined in the band's colour, lit when the band is selected"""
-    w, h = PILL_W, BAND_BTN[1]
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs>'
-            '<filter id="g" x="-20%%" y="-50%%" width="140%%" height="200%%"><feGaussianBlur stdDeviation="2.5"/></filter>'
-            '<linearGradient id="f" x2="0" y2="1"><stop stop-color="%s"/><stop offset="1" stop-color="#11141a"/></linearGradient></defs>'
-            '%s<rect x="1.5" y="1.5" width="%d" height="%d" rx="9" fill="url(#f)" stroke="%s" stroke-opacity="%g" stroke-width="%g"/>'
-            '<text x="%g" y="%g" text-anchor="middle" dominant-baseline="central" style="%s;font-weight:700;font-size:14px;letter-spacing:.5px" fill="%s">%s</text></svg>') % (
-        w, h, "#2a2f38" if selected else "#20252d",
-        ('<rect x="2" y="2" width="%d" height="%d" rx="9" fill="none" stroke="%s" stroke-width="3" filter="url(#g)"/>' % (w - 4, h - 4, colour)) if selected else "",
-        w - 3, h - 3, colour, 1 if selected else .35, 2 if selected else 1,
-        w / 2, h / 2 + 1, TF, "#ffffff" if selected else "#aab3bd", name)
-
-
-def column_ring_svg(colour):
-    """around the selected band's column"""
-    w, h = COL_PITCH - 2, COLS_H + 4
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs><filter id="g" x="-10%%" y="-10%%" width="120%%" height="120%%">'
-            '<feGaussianBlur stdDeviation="2.5"/></filter></defs>'
-            '<rect x="3" y="3" width="%d" height="%d" rx="10" fill="none" stroke="%s" stroke-width="3" opacity=".75" filter="url(#g)"/>'
-            '<rect x="2.5" y="2.5" width="%d" height="%d" rx="10" fill="none" stroke="%s" stroke-width="1.5"/></svg>') % (
-        w, h, w - 6, h - 6, colour, w - 5, h - 5, colour)
-
-
-def bar_strip_svg():
-    """an analyzer column: BAR_STEPS + 1 frames (frame 0: nothing), a soft haze: no edge, fading in over its top 14 px and
-    out towards the bottom. Each frame fills its column's full width, so side by side they read as one glow, not stripes"""
-    w, h = NCOL * COL_W // NBAR, PLOT_H
-    n = BAR_STEPS + 1
-    c = "#8fb8ff"
-    o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">' % (w, h * n)]
-    for k in range(1, n):
-        top = k * h + 3 + (h - 6) * (1 - k / BAR_STEPS)
-        bottom = (k + 1) * h - 2
-        y0 = max(k * h, top - 14)                    # the fade-in stays inside this frame
-        span = bottom - y0
-        edge = min(.5, max(.02, (top - y0) / span))
-        o.append('<defs><linearGradient id="g%d" x2="0" y2="1"><stop stop-color="%s" stop-opacity="0"/>'
-                 '<stop offset="%.3f" stop-color="%s" stop-opacity=".30"/><stop offset="1" stop-color="%s" stop-opacity=".05"/></linearGradient></defs>'
-                 % (k, c, edge, c, c))
-        o.append('<rect x="0" y="%.1f" width="%d" height="%.1f" fill="url(#g%d)"/>' % (y0, w, span, k))
-    o.append("</svg>")
-    return "".join(o), w, h * n
-
-
 def analyzer_svg(on):
     """the analyzer switch: a dark pill with a little spectrum, lit when on"""
     _, _, w, h = ANALYZER
@@ -441,76 +314,121 @@ def dot_svg(n, colour):
 LANE_FRAMES = 128
 
 
-def lane_strip_svg():
-    """the selected band's handle on the lane: a white ring that follows its frequency (a horizontal slider's filmstrip:
-    frame k = the ring at k / 127 of the way across). Drawn over the coloured dot, it marks which band a drag moves"""
-    w, h = NCOL * COL_W, LANE_H
-    o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs><filter id="g" x="-50%%" y="-50%%" width="200%%" height="200%%">'
-         '<feGaussianBlur stdDeviation="2"/></filter></defs>' % (w, h * LANE_FRAMES)]
-    r = LANE_H / 2 - 1.5
-    for k in range(LANE_FRAMES):
-        cx = min(max(w * k / (LANE_FRAMES - 1), r + 1), w - r - 1)
-        cy = k * h + h / 2
-        o.append('<circle cx="%.1f" cy="%g" r="%g" fill="none" stroke="#ffffff" stroke-width="3" opacity=".6" filter="url(#g)"/>'
-                 '<circle cx="%.1f" cy="%g" r="%g" fill="none" stroke="#ffffff" stroke-width="2"/>' % (cx, cy, r, cx, cy, r))
-    o.append("</svg>")
-    return "".join(o), w, h * LANE_FRAMES
-
-
 TOUCH_W = 64                                             # the touch glow's width (wider than a column, centred on it)
-
-
-def touch_glow_svg():
-    """the graph column under the finger: a soft column of light, brightest along the middle, with a bright core line"""
-    w, h = TOUCH_W, PLOT_H
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs>'
-            '<linearGradient id="hz"><stop stop-color="#ffffff" stop-opacity="0"/><stop offset=".5" stop-color="#ffffff" stop-opacity=".26"/>'
-            '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>'
-            '<linearGradient id="v" x2="0" y2="1"><stop stop-color="#000" stop-opacity=".55"/><stop offset=".5" stop-color="#000" stop-opacity="0"/>'
-            '<stop offset="1" stop-color="#000" stop-opacity=".55"/></linearGradient>'
-            '<mask id="m"><rect width="%d" height="%d" fill="#fff"/><rect width="%d" height="%d" fill="url(#v)"/></mask></defs>'
-            '<g mask="url(#m)"><rect width="%d" height="%d" fill="url(#hz)"/><rect x="%g" width="2" height="%d" fill="#ffffff" opacity=".7"/></g></svg>') % (
-        w, h, w, h, w, h, w, h, w / 2 - 1, h)
 
 
 HALO = (76, 36)
 
 
-def halo_svg():
-    """around the selected band's dot while it's being moved: a bright glow"""
-    w, h = HALO
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs><radialGradient id="r" cx=".5" cy=".5" r=".5">'
-            '<stop offset=".35" stop-color="#ffffff" stop-opacity=".85"/><stop offset=".7" stop-color="#ffffff" stop-opacity=".30"/>'
-            '<stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs>'
-            '<ellipse cx="%g" cy="%g" rx="%g" ry="%g" fill="url(#r)"/></svg>') % (w, h, w / 2, h / 2, w / 2, h / 2)
+ICONS = [  # a band's shape by type, in the TYPE list's order: Bell, Low Shelf, High Shelf, Low Cut, High Cut, Notch, Band Pass
+    "M-18 0H-9Q-4 -10 0 -10T9 0H18M-9 0Q-4 10 0 10T9 0", "M-18 -8H-7Q0 -8 4 0H18M-18 8H-7Q0 8 4 0",
+    "M18 -8H7Q0 -8 -4 0H-18M18 8H7Q0 8 -4 0", "M-16 10Q-8 -7 2 -7H18", "M16 10Q8 -7 -2 -7H-18",
+    "M-18 -7H-9Q-3 -7 0 10Q3 -7 9 -7H18", "M-18 10Q-6 10 -3 -3Q0 -12 3 -3Q6 10 18 10"]
 
 
-def marker_svg():
-    """the selected band's frequency on the graph: a thin dashed line (under the curve)"""
-    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><path d="M%g 0V%d" stroke="#ffffff" stroke-width="1.5" '
-            'stroke-dasharray="5 4" opacity=".55"/></svg>') % (COL_W, PLOT_H, COL_W / 2, PLOT_H)
+def icon_svg(kind, colour, on):
+    w, h = ICON
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><rect width="%d" height="%d" fill="#fff" opacity=".012"/>'
+            '<g transform="translate(%g %g)" fill="none" stroke="%s" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="%g">'
+            '<path d="%s"/></g></svg>') % (w, h, w, h, w / 2, h / 2, colour if on else "#8793a3", 1 if on else .45, ICONS[kind])
 
 
-def column_strip_svg():
-    """the curve, one column: CURVE_STEPS + 1 frames, each the column's level as a bright cap over a soft fill from 0 dB"""
-    w, h = COL_W, PLOT_H
-    n = CURVE_STEPS + 1
-    o = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs>'
-         '<linearGradient id="up" x2="0" y2="1"><stop stop-color="%s" stop-opacity=".34"/><stop offset="1" stop-color="%s" stop-opacity=".06"/></linearGradient>'
-         '<linearGradient id="dn" x2="0" y2="1"><stop stop-color="%s" stop-opacity=".06"/><stop offset="1" stop-color="%s" stop-opacity=".34"/></linearGradient>'
-         '<filter id="g" x="-50%%" y="-200%%" width="200%%" height="500%%"><feGaussianBlur stdDeviation="2"/></filter></defs>' % (
-             w, h * n, CURVE, CURVE, CURVE, CURVE)]
-    y0 = h / 2
-    for k in range(n):
-        top = k * h
-        y = top + 2.5 + (h - 5) * (1 - k / CURVE_STEPS)       # frame k: -18 dB at the bottom .. +18 at the top (inside its frame)
-        a, b = sorted((top + y0, y))
-        if b - a > .5:
-            o.append('<rect x="0" y="%.2f" width="%d" height="%.2f" fill="url(#%s)"/>' % (a, w, b - a, "up" if y < top + y0 else "dn"))
-        o.append('<rect x="-1" y="%.2f" width="%d" height="4" fill="%s" opacity=".55" filter="url(#g)"/>' % (y - 2, w + 2, CURVE))
-        o.append('<rect x="-.5" y="%.2f" width="%g" height="2.6" rx="1" fill="%s"/>' % (y - 1.3, w + 1, CURVE))
-    o.append("</svg>")
-    return "".join(o), w, h * n
+def tint_svg(w, h, colour):
+    """behind the selected band's icon and values"""
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><rect width="%d" height="%d" rx="8" fill="%s" opacity=".20"/></svg>'
+            % (w, h, w, h, colour))
+
+
+def ring_svg():
+    """around the selected band's point"""
+    w = DOT + 8
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><circle cx="%g" cy="%g" r="%g" fill="none" stroke="#fff" stroke-width="2.5"/></svg>'
+            % (w, w, w / 2, w / 2, w / 2 - 2))
+
+
+# ---------------------------------------------------------------- what skin_post.py adds to the built skin: parts of Akai's SDK
+# the layout file has no word for (docs/ui-reference.md 6.1 ColourBar sliders, 6.2 ValueSlider, 6.13 Envelope, 6.14 XYPad)
+def extra():
+    """{"defs": [..], "kids": [..]} by parameter key ("$key"); skin_post.py puts the numbers in. All of it goes under the
+    graph's touch pad, which therefore takes every touch on the graph"""
+    import json as _json
+    P = [q["key"] for q in _json.load(open(os.path.join(VST, "params.json")))["params"]]
+    par = lambda k: "Parameter %d" % P.index(k)
+    W, y, h = NCOL * COL_W, PLOT_Y, PLOT_H
+    CLEAR = "00000000"
+    def bar(k, c, n, colour, bip):               # MPC draws a ColourBar 2 px inside its box on every side (measured on a Live II)
+        return {"b": (c * W // n, 0, W // n + 4, h + 4), "type": "Slider", "data": {
+            "version": 2, "sliderType": "ColourBar", "direction": "Vertical", "backgroundColour": "00000000",
+            "outlineColour": "00000000", "valueColour": colour, "isBipolar": bip, "handleName": par("%s%d" % (k, c))}}
+    def edge(k, c, colour):                      # a bar around a column's edge; the first and the last are half as wide
+        cw, x0 = W // FINE, max(0, c * W // FINE - W // FINE // 2)
+        b = bar(k, c, FINE, colour, True)
+        b["b"] = (x0, 0, min(W, c * W // FINE + cw // 2) - x0 + 4, h + 4)
+        return b
+    # the curve's line: Akai's "Pitch" envelope (ui-reference.md 6.13) draws one through its levels. Measured on a Live II, with
+    # every time at 1: it starts 2 px inside its box on every side, then five stretches of (width - 7) / 5 px, the fourth always
+    # flat. So a piece shows its first three (four values), and only the middle of them: the pieces overlap and are cut where
+    # both draw the same straight line, which hides the joins
+    levels = ("Level1", "Level2", "Level3", "Sustain", "Level5")
+    def envelope(colour, width):
+        return {"type": "Envelope", "data": dict(
+            [("version", 1), ("envelopeType", "Pitch"), ("envelopeStyle", "WithoutHeader"), ("envelopeName", "Curve"),
+             ("backgroundColour", CLEAR), ("scaleColour", CLEAR), ("lineColour", colour), ("fillColour", CLEAR), ("highlightColour", CLEAR),
+             ("lineWidth", width), ("handleWidth", 0), ("handleHeight", 0), ("handleShape", "Circle"), ("handleLineWidth", 0),
+             ("handleLineColour", CLEAR), ("handleFillColour", CLEAR), ("handleTextColour", CLEAR), ("handleLineWidthOnPressed", 0),
+             ("handleLineColourOnPressed", CLEAR), ("handleFillColourOnPressed", CLEAR), ("handleTextColourOnPressed", CLEAR),
+             ("handleArrowLineColourOnPressed", CLEAR), ("handleArrowFillColourOnPressed", CLEAR)]
+            + [("pitchEnvelope%sHandle" % s, par("step") if s in ("Delay", "Attack", "Decay", "Release") else "L%d" % min(3, levels.index(s)))
+               for s in ("Level1", "Delay", "Level2", "Attack", "Level3", "Decay", "Sustain", "Release", "Level5")]
+            + [("forceHideShapeHandles", True), ("forceCurveShape", 0.5), ("curveType", "Quadratic")])}
+    def line(name, key, n, colour, width, when=()):
+        """a line through n + 1 values, key0 .. key<n> (definitions, page parts)"""
+        cw = W // n
+        d = [{"key": name + "0", "size": (5 * cw // 2, h + 4), "kids": [dict(envelope(colour, width), b=(-2, 0, 5 * cw + 7, h + 4))]},
+             {"key": name, "size": (2 * cw, h + 4), "kids": [dict(envelope(colour, width), b=(-2 - cw // 2, 0, 5 * cw + 7, h + 4))]}]
+        k = []
+        for c in range(0, n - 1, 2):                 # the piece from value c: shown from half a column in to half a column before its end
+            a, b = c * cw + (cw // 2 if c else 0), min(W, c * cw + 5 * cw // 2)
+            k.append({"b": (PLOT_X + a, y - 2, b - a, h + 4), "type": name if c else name + "0", "when": list(when),
+                      "map": [("L%d" % q, par("%s%d" % (key, min(n, c + q)))) for q in range(4)]})
+        return d, k
+    box = (PLOT_X - 2, y - 2, W + 4, h + 4)
+    # the analyzer (only while it's on: an empty bar still draws a pixel or two), then the curve's fill
+    on = ["IndexedEnabling/1/2/" + par("analyzer")]
+    # the analyzer as Logic's Channel EQ draws it: a thin, detailed line, no fill
+    an_defs, an_line = line("spAnLine", "n", FINE // 2, "c8b9adbd", 2, on)
+    curve_defs, segs = line("spSeg", "k", FINE, "ffdcebff", 4)
+    # no fill under the whole curve (as Logic's and FabFilter's): each of its values costs MPC screen work that, on a Live II,
+    # took audio blocks while dragging (2026-12-14); the selected band's own fill stays
+    defs = an_defs + curve_defs
+    kids = list(an_line)
+    for i, (_, _, col) in enumerate(BANDS):      # the selected band's shape: one set of bars per colour, only its own shown
+        defs.append({"key": "spShape%d" % i, "size": box[2:], "kids": [edge("e", c, "66" + col[1:]) for c in range(FINE + 1)]})
+        kids.append({"b": box, "type": "spShape%d" % i, "when": ["IndexedEnabling/%d/%d/%s" % (i, NB, par("sel"))]})
+    kids += segs
+    for i in range(NB):
+        on = "IndexedEnabling/1/2/" + par("b%d_on" % (i + 1))
+        # (an XYPad keeps its whole picture inside its box: the box is half a picture bigger all round, so the middle lands right)
+        for img, m, when in (("sp_ring.png", DOT // 2 + 4, [on, "IndexedEnabling/%d/%d/%s" % (i, NB, par("sel"))]), ("sp_point_%d.png" % (i + 1), DOT // 2, [on])):
+            kids.append({"b": (PLOT_X - m, y - m, W + 2 * m, h + 2 * m), "type": "XYPad", "when": when, "data": {
+                "version": 1, "xPositionHandle": par("b%d_freq" % (i + 1)), "yPositionHandle": par("dy_%d" % (i + 1)), "image": img}})
+    # the values: text you drag up and down, in the band's colour (grey while the band is off)
+    def value(key, colour, size):
+        defs.append({"key": key, "size": size, "value": colour, "height": VAL_TEXT})
+    vw, vh = COL_PITCH - 4, ROW_H
+    for i, (_, _, col) in enumerate(BANDS):
+        value("spVal%d" % i, "ff" + col[1:], (vw, vh))
+    value("spValOff", "ff8a95a3", (vw, vh))
+    for i in range(NB):
+        for r, f in enumerate(("freq", "x", "q")):
+            for on in (0, 1):
+                kids.append({"b": (band_x(i) + 2, VAL_Y + r * ROW_H, vw, vh), "type": "spVal%d" % i if on else "spValOff", "name": f.upper(),
+                             "handle": par("b%d_%s" % (i + 1, f)), "focus": True, "when": ["IndexedEnabling/%d/2/%s" % (on, par("b%d_on" % (i + 1)))]})
+    for n, (slug, _, t) in enumerate(THEMES):
+        value("spMaster%d" % n, "ff" + t["ink"].lstrip("#"), (134, 44))
+        kids.append({"b": (MASTER[0] - 92, 7, 134, 44), "type": "spMaster%d" % n, "name": "MASTER", "handle": par("master"), "focus": True,
+                     "when": ["IndexedEnabling/%d/%d/%s" % (n, len(THEMES), par("theme"))]})
+    return {"defs": defs, "kids": kids, "images": ["sp_ring.png"] + ["sp_point_%d.png" % (i + 1) for i in range(NB)]}
 
 
 # ---------------------------------------------------------------- layout.conf
@@ -531,102 +449,50 @@ def layout():
     L += ["", "# the analyzer: a switch in the header, and a 72-column haze behind everything on the graph (display only)",
           'toggle cx=%d cy=%d key=analyzer label="ANALYZER" img=images/analyzer_off.png img_on=images/analyzer_on.png w=%d h=%d ns=0' % (
               ax, ay + Y, aw, ah)]
-    bw_ = NCOL * COL_W // NBAR
-    for k in range(NBAR):
-        L.append('meter cx=%d cy=%d w=%d h=%d key=a%d strip=images/bar.png frames=%d' % (
-            PLOT_X + k * bw_ + bw_ // 2, PLOT_Y + PLOT_H // 2 + Y, bw_, PLOT_H, k, BAR_STEPS + 1))
-    L += ["", "# touch feedback: the column under the finger glows while it's down (the engine's touch picks it)"]
-    for c in range(NCOL):
-        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/touch_glow.png img_on=images/touch_glow.png when=touch:%d' % (
-            PLOT_X + c * COL_W + COL_W // 2, PLOT_Y + PLOT_H // 2 + Y, TOUCH_W, PLOT_H, c + 1))
-    L += ["", "# the selected band's frequency: a dashed line under the curve (one per column, the engine's mark picks it)"]
-    for c in range(NCOL):
-        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/marker.png img_on=images/marker.png when=mark:%d' % (
-            PLOT_X + c * COL_W + COL_W // 2, PLOT_Y + PLOT_H // 2 + Y, COL_W, PLOT_H, c + 1))
-    L += ["", "# the curve: 72 columns, each a filmstrip following the engine's c<n>. A touch on one moves the selected band",
-          "# there: the column is its frequency, the height its gain (a drag up or down follows the finger)"]
-    for c in range(NCOL):
-        L.append('meter cx=%d cy=%d w=%d h=%d key=c%d strip=images/curve_col.png frames=%d' % (
-            PLOT_X + c * COL_W + COL_W // 2, PLOT_Y + PLOT_H // 2 + Y, COL_W, PLOT_H, c, CURVE_STEPS + 1))
-    L += ["", "# the selected band's dot glows while it moves (behind the dots; the engine's grab picks the place)"]
-    for lane in range(NLANES):
-        for k in range(NDOT):
-            L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/halo.png img_on=images/halo.png when=grab:%d' % (
-                PLOT_X + k * (NCOL * COL_W // NDOT) + NCOL * COL_W // NDOT // 2, lane_cy(lane) + Y, HALO[0], HALO[1], lane * NDOT + k + 1))
-    L += ["", "# each band's numbered dot on the lane, at its frequency (the engine's dot_<n> picks the place; hidden when off)"]
-    for i, (name, kind, col) in enumerate(BANDS):
-        for k in range(NDOT):
-            L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/dot_%d.png img_on=images/dot_%d.png when=dot_%d:%d' % (
-                PLOT_X + k * (NCOL * COL_W // NDOT) + NCOL * COL_W // NDOT // 2, lane_cy(i) + Y, DOT, DOT, i + 1, i + 1, i + 1, k + 1))
-    L += ["", "# the selected band's handle: a horizontal slider across the lane on its frequency. Drag it (anywhere on the lane)",
-          "# left and right to move the band; its ring follows the finger. One per band, only the selected one shows"]
-    if NLANES > 1:
-        L[-2:] = ["", "# each band's handle: a horizontal slider across its own lane on its frequency. Drag it (anywhere on the lane)",
-                  "# left and right to move that band; its ring follows the finger, and it becomes the selected band"]
-    for i, (name, kind, col) in enumerate(BANDS):
-        L.append('slider_h cx=%d cy=%d w=%d h=%d ns=0 vs=8 strip=images/lane.png frames=%d label="%s" key=b%d_freq%s' % (
-            PLOT_X + NCOL * COL_W // 2, lane_cy(i) + Y, NCOL * COL_W, LANE_H, LANE_FRAMES, name, i + 1, "" if NLANES > 1 else " when=sel:%d" % i))
-    L += ["", "# a tap anywhere on a band's column selects it for the touch graph (under everything else in the column;",
-          "# touching one of its knobs or its TYPE selects it too)"]
-    for i, (name, kind, col) in enumerate(BANDS):
-        top = COLS_Y + COL_PAD + BAND_BTN[1]
+    L += ["", "# a tap on a band's values selects it (under the values and the TYPE); the selected one is tinted"]
+    for i in range(NB):
+        cx = band_x(i) + COL_PITCH // 2
         L.append('button cx=%d cy=%d w=%d h=%d key=pick_%d label="" img=images/blank.png img_on=images/blank.png' % (
-            band_x(i) + COL_PITCH // 2, top + PICK_BOX[1] // 2 + Y, PICK_BOX[0], PICK_BOX[1], i + 1))
-    L += ["", "# the selected band's column glows (the controls sit on top of it)"]
-    for i, (name, kind, col) in enumerate(BANDS):
-        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/ring_%d.png img_on=images/ring_%d.png when=sel:%d' % (
-            band_x(i) + COL_PITCH // 2, COLS_Y + COLS_H // 2 + Y, COL_PITCH - 2, COLS_H + 4, i + 1, i + 1, i))
-    L += ["", "# each band's header: power switch, then its TYPE (a field MPC writes the type in; a tap opens the list)"]
-    for i, (name, kind, col) in enumerate(BANDS):
-        bw, bh = BAND_BTN
-        x0 = band_x(i) + (COL_PITCH - bw) // 2
-        cy = COLS_Y + COL_PAD + bh // 2 + Y
-        L.append('toggle cx=%d cy=%d key=b%d_on label="ON" img=images/power_%d_off.png img_on=images/power_%d_on.png w=%d h=%d ns=0' % (
-            x0 + POWER_W // 2, cy, i + 1, i + 1, i + 1, POWER_W, bh))
-        px = x0 + bw - PILL_W // 2
-        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/pill_%d.png img_on=images/pill_%d.png' % (
-            px, cy, PILL_W, bh, i + 1, i + 1))
-        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/pill_%d_sel.png img_on=images/pill_%d_sel.png when=sel:%d' % (
-            px, cy, PILL_W, bh, i + 1, i + 1, i))
-        L.append('popup cx=%d cy=%d w=%d h=%d label="TYPE" key=b%d_type field=none accent=eef1f4 cols=2 cw=%d options="%s"' % (
-            px, cy, PILL_W, bh, i + 1, TYPE_CELL, ",".join(TYPES)))
+            cx, TYPE_Y + VALS_H // 2 + Y, COL_PITCH - 8, VALS_H, i + 1))
+        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/tint_low_%d.png img_on=images/tint_low_%d.png when=sel:%d' % (
+            cx, TYPE_Y + VALS_H // 2 + Y, COL_PITCH - 8, VALS_H, i + 1, i + 1, i))
+        L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/tint_top_%d.png img_on=images/tint_top_%d.png when=sel:%d' % (
+            cx, ICON_Y + ICON[1] // 2 + Y, ICON[0], ICON[1], i + 1, i + 1, i))
+    L += ["", "# the graph's touch pad (skin_post.py makes this slider an XYPad, x = px, y = py, and puts the curve, the analyzer, the",
+          "# points and the values in right below it): a touch grabs the nearest numbered point and drags it anywhere"]
+    m = DOT // 2 + 4                                      # the points' boxes reach past the pad: this keeps touches off them there
+    L.append('button cx=%d cy=%d w=%d h=%d key=noop label="" img=images/cover.png img_on=images/cover.png' % (
+        PLOT_X + NCOL * COL_W // 2, PLOT_Y + PLOT_H // 2 + Y, NCOL * COL_W + 2 * m, PLOT_H + 2 * m))
+    L.append('slider_h cx=%d cy=%d w=%d h=%d ns=0 vs=8 strip=images/lane.png frames=%d label="PAD" key=px' % (
+        PLOT_X + NCOL * COL_W // 2, PLOT_Y + PLOT_H // 2 + Y, NCOL * COL_W, PLOT_H, LANE_FRAMES))
+    L += ["", "# above the graph, each band's shape: a tap switches the band on or off. Below it, its TYPE (a tap opens the list)"]
+    for i in range(NB):
+        cx = band_x(i) + COL_PITCH // 2
+        for k in range(len(TYPES)):
+            L.append('toggle cx=%d cy=%d key=b%d_on label="ON" img=images/icon_%d_off.png img_on=images/icon_%d_%d.png w=%d h=%d ns=0 when=b%d_type:%d' % (
+                cx, ICON_Y + ICON[1] // 2 + Y, i + 1, k, i + 1, k, ICON[0], ICON[1], i + 1, k))
+        L.append('popup cx=%d cy=%d w=%d h=%d label="TYPE" key=b%d_type field=none accent=c9d2de cols=2 cw=%d options="%s"' % (
+            cx, TYPE_Y + ROW_H // 2 + Y, PILL_W, ROW_H, i + 1, TYPE_CELL, ",".join(TYPES)))
     bx, by, bw, bh = BYPASS
-    mx, my = MASTER
     for n, (slug, _, t) in enumerate(THEMES):
         L += ["", "# ---- theme %d: %s" % (n, slug)]
         L.append('toggle cx=%d cy=%d key=bypass label="BYPASS" img=images/%s_bypass_off.png img_on=images/%s_bypass_on.png w=%d h=%d ns=0 when=theme:%d' % (
             bx, by + Y, slug, slug, bw, bh, n))
-        L.append('knob cx=%d cy=%d r=20 lay=side bw=192 bh=%d vs=%d ink=%s ink_dim=%s strip=images/%s_knob_r20.png frames=%d label="MASTER" key=master when=theme:%d' % (
-            mx, my + Y, max(SEL_H, 50), 34 if NB == 8 else 30, t["knob_name"], t["ink"].lstrip("#"), slug, FRAMES, n))
         x, w = THEME_SEL
         for side, ax in (("prev", x + ARROW_W // 2), ("next", x + w - ARROW_W // 2)):
             L.append('button cx=%d cy=%d w=%d h=%d key=theme_%s label="" img=images/%s_arrow_%s.png img_on=images/%s_arrow_%s_on.png when=theme:%d' % (
                 ax, SEL_Y + SEL_H // 2 + Y, ARROW_W, SEL_H, side, slug, side, slug, side, n))
-        for i, (name, kind, col) in enumerate(BANDS):
-            cx = band_x(i) + COL_PITCH // 2
-            top = COLS_Y + COL_PAD + BAND_BTN[1] + 4
-            if KNOB_ROW:
-                for (lab, key), dx in ((("FREQ", "b%d_freq" % (i + 1)), -78), (("SLOPE" if kind == "cut" else "GAIN", "b%d_x" % (i + 1)), 0),
-                                       (("Q", "b%d_q" % (i + 1)), 78)):
-                    L.append('knob cx=%d cy=%d r=%d bw=78 ns=%d vs=%d ink=%s ink_dim=%s strip=images/%s_knob_r%d.png frames=%d label="%s" key=%s when=theme:%d' % (
-                        cx + dx, top + FREQ_R + 5 + Y, FREQ_R, FREQ_NS, FREQ_VS, t["knob_name"], t["knob_value"], slug, FREQ_R, FRAMES, lab, key, n))
-                continue
-            L.append('knob cx=%d cy=%d r=%d bw=150 ns=%d vs=%d ink=%s ink_dim=%s strip=images/%s_knob_r%d.png frames=%d label="FREQ" key=b%d_freq when=theme:%d' % (
-                cx, top + FREQ_R + 5 + Y, FREQ_R, FREQ_NS, FREQ_VS, t["knob_name"], t["knob_value"], slug, FREQ_R, FRAMES, i + 1, n))
-            row2 = top + knob_box(FREQ_R, FREQ_NS, FREQ_VS) + 2
-            for (lab, key), dx in ((("SLOPE" if kind == "cut" else "GAIN", "b%d_x" % (i + 1)), -38), (("Q", "b%d_q" % (i + 1)), 38)):
-                L.append('knob cx=%d cy=%d r=%d bw=76 ns=%d vs=%d ink=%s ink_dim=%s strip=images/%s_knob_r%d.png frames=%d label="%s" key=%s when=theme:%d' % (
-                    cx + dx, row2 + SMALL_R + 5 + Y, SMALL_R, SMALL_NS, SMALL_VS, t["knob_name"], t["knob_value"], slug, SMALL_R, FRAMES, lab, key, n))
     L += ["", "# Q-Links: one column of four per band (freq, gain or slope, Q, type), then master"]
     ql = []
     for i, (name, kind, col) in enumerate(BANDS):
         ql += ["b%d_freq" % (i + 1), "b%d_x" % (i + 1), "b%d_q" % (i + 1), "b%d_type" % (i + 1)]
-    L.append('qlinks "BANDS 1-4" = %s' % ",".join(ql[:16]))
+    # ONE Q-Link page (MPC makes each qlinks line a swipeable page with the same screen): 16 knobs at most.
+    # 8 bands: each band's frequency and gain / slope; 5 bands: frequency, gain / slope and Q, then master
     if NB == 8:
-        L.append('qlinks "BANDS 5-8" = %s' % ",".join(ql[16:]))
-        L.append('qlinks "MASTER" = master')
+        keys = [k for i in range(NB) for k in ("b%d_freq" % (i + 1), "b%d_x" % (i + 1))]
     else:
-        L.append('qlinks "BAND 5, MASTER" = %s' % ",".join(ql[16:] + ["master"]))
+        keys = [k for i in range(NB) for k in ("b%d_freq" % (i + 1), "b%d_x" % (i + 1), "b%d_q" % (i + 1))] + ["master"]
+    L.append('qlinks "SHAPEY" = %s' % ",".join(keys))
     L.append("")
     return "\n".join(L)
 
@@ -635,35 +501,23 @@ def layout():
 NB = int(os.environ.get("SHAPEY_BANDS", "8"))
 NLANES = 1                                               # lanes under the curve: one shared (8 bands) or one per band (5)
 TITLE_SUB = "PARAMETRIC EQ"
-KNOB_ROW = False                                         # the band's three knobs in one row (5 bands) or FREQ over two (8)
+HDR_H = 58                                               # one slim header row
+SEL_Y, SEL_H, ARROW_W = 10, 38, 48
+THEME_SEL, BYPASS, MASTER, ANALYZER, FIELD_TEXT = (922, 200), (1200, 29, 120, 38), (662, 29), (385, 29, 170, 38), 30
+GRAPH = (6, 60, 1268, 566)                               # one dark screen: shapes, graph, values
+PLOT_Y, PLOT_H = 112, 288                                # (the engine's FINE_H is the same 288)
+ICON_Y, TYPE_Y, ROW_H = 68, 427, 48                      # the shapes' row; TYPE and, 48 px each (big text: read while standing), frequency, gain / slope, Q
+VAL_Y, VALS_H = TYPE_Y + ROW_H, 4 * ROW_H
+FINE = 144                                               # the curve's columns, 8 px each (4 px ones moved slower on a Live II)
+DOT, PILL_W, TYPE_TEXT, TYPE_CELL, VAL_TEXT = 34, 148, 38, 118, 44
 if NB == 5:
     VST = os.path.join(HERE, "..", "vst5")
     TITLE_SUB = "5-BAND EQ"
-    HDR_H = 58                                           # one slim header row: more height for the graph
-    SEL_Y, SEL_H, ARROW_W = 10, 38, 48
-    THEME_SEL = (922, 200)
-    BYPASS = (1200, 29, 120, 38)
-    MASTER = (662, 29)                                   # the knob's box: 566 .. 758 (knob at its left, value after)
-    ANALYZER = (385, 29, 170, 38)
-    FIELD_TEXT = 30
-    GRAPH = (16, 62, 1248, 340)
-    PLOT_Y, PLOT_H = 70, 172                             # the curve: 172 px tall (the 8-band one is 130)
-    LANE_Y, LANE_H, NLANES = 246, 26, 5                  # a lane per band, each with its own dot to drag
-    DOT, HALO = 24, (60, 28)
     BANDS = [("LOW CUT", "cut", "#ff5a5f"), ("LOW SHELF", "shelf", "#ff9f40"), ("BELL", "bell", "#ffd84a"),
              ("HIGH SHELF", "shelf", "#b47cff"), ("HIGH CUT", "cut", "#ff6fc6")]
-    COLS_Y, COL_PITCH, COLS_H = 410, 249, 210
-    PILL_W, TYPE_TEXT, TYPE_CELL = 177, 26, 140
-    BAND_BTN = (PILL_W + 4 + POWER_W, 38)
-    FREQ_R = SMALL_R = 27
-    FREQ_NS = FREQ_VS = SMALL_NS = SMALL_VS = 28
-    KNOB_ROW = True
-    PICK_BOX = (COL_PITCH - 8, COLS_H - COL_PAD - BAND_BTN[1])
-
-
-def lane_cy(i):
-    """the y (skin) of band i's lane: its own with a lane per band, else the shared one"""
-    return LANE_Y + (i if NLANES > 1 else 0) * LANE_H + LANE_H // 2
+    COL_PITCH = 249
+    PILL_W, TYPE_TEXT, TYPE_CELL, VAL_TEXT = 230, 42, 140, 44
+ICON = (COL_PITCH - 8, 38)
 
 
 def main():
@@ -676,37 +530,34 @@ def main():
             f.write(background(slug, t) + "\n")
         for on in (0, 1):
             items.append((os.path.join(img, "%s_bypass_%s.png" % (slug, "on" if on else "off")), bypass_svg(slug, t, on), BYPASS[2], BYPASS[3]))
-        for r in (FREQ_R, SMALL_R, 20):
-            svg, w, h = knob_strip_svg(slug, t, r)
-            items.append((os.path.join(img, "%s_knob_r%d.png" % (slug, r)), svg, w, h))
         for side in ("prev", "next"):
             for pressed in (0, 1):
                 items.append((os.path.join(img, "%s_arrow_%s%s.png" % (slug, side, "_on" if pressed else "")),
                               arrow_svg(t, side, pressed), ARROW_W, SEL_H))
-    for i, (name, kind, col) in enumerate(BANDS):
-        for on in (0, 1):
-            items.append((os.path.join(img, "power_%d_%s.png" % (i + 1, "on" if on else "off")), power_svg(col, on), POWER_W, BAND_BTN[1]))
-        items.append((os.path.join(img, "pill_%d.png" % (i + 1)), pill_svg("", col, False), PILL_W, BAND_BTN[1]))
-        items.append((os.path.join(img, "pill_%d_sel.png" % (i + 1)), pill_svg("", col, True), PILL_W, BAND_BTN[1]))
-        items.append((os.path.join(img, "ring_%d.png" % (i + 1)), column_ring_svg(col), COL_PITCH - 2, COLS_H + 4))
-    items.append((os.path.join(img, "marker.png"), marker_svg(), COL_W, PLOT_H))
-    bw_, bh_ = PICK_BOX
-    items.append((os.path.join(img, "blank.png"), '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"/>' % (bw_, bh_), bw_, bh_))
-    items.append((os.path.join(img, "touch_glow.png"), touch_glow_svg(), TOUCH_W, PLOT_H))
-    items.append((os.path.join(img, "halo.png"), halo_svg(), *HALO))
-    for i, (name, kind, col) in enumerate(BANDS):
-        items.append((os.path.join(img, "dot_%d.png" % (i + 1)), dot_svg(i + 1, col), DOT, DOT))
-    svg, w, h = lane_strip_svg()
-    items.append((os.path.join(img, "lane.png"), svg, w, h))
-    svg, w, h = bar_strip_svg()
-    items.append((os.path.join(img, "bar.png"), svg, w, h))
+    add = lambda name, svg, w, h: items.append((os.path.join(img, name), svg, w, h))
+    for i, (_, _, col) in enumerate(BANDS):
+        for k in range(len(TYPES)):
+            add("icon_%d_%d.png" % (i + 1, k), icon_svg(k, col, True), *ICON)
+        add("tint_top_%d.png" % (i + 1), tint_svg(ICON[0], ICON[1], col), *ICON)
+        add("tint_low_%d.png" % (i + 1), tint_svg(COL_PITCH - 8, VALS_H, col), COL_PITCH - 8, VALS_H)
+        add("sp_point_%d.png" % (i + 1), dot_svg(i + 1, col), DOT, DOT)
+    for k in range(len(TYPES)):
+        add("icon_%d_off.png" % k, icon_svg(k, "", False), *ICON)
+    add("xy_puck.png", '<svg xmlns="http://www.w3.org/2000/svg" width="6" height="6"><rect width="6" height="6" fill="#fff" opacity=".01"/></svg>', 6, 6)
+    cw, ch = NCOL * COL_W + DOT + 8, PLOT_H + DOT + 8
+    add("cover.png", '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><rect width="%d" height="%d" fill="#fff" opacity=".006"/></svg>' % (cw, ch, cw, ch), cw, ch)
+    add("sp_ring.png", ring_svg(), DOT + 8, DOT + 8)
+    add("blank.png", '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"/>' % (COL_PITCH - 8, VALS_H), COL_PITCH - 8, VALS_H)
+    add("lane.png", '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"/>' % (NCOL * COL_W, 26 * LANE_FRAMES), NCOL * COL_W, 26 * LANE_FRAMES)
     for on in (0, 1):
         items.append((os.path.join(img, "analyzer_%s.png" % ("on" if on else "off")), analyzer_svg(on), ANALYZER[2], ANALYZER[3]))
-    svg, w, h = column_strip_svg()
-    items.append((os.path.join(img, "curve_col.png"), svg, w, h))
     render_pngs(items)
     with open(os.path.join(VST, "layout.conf"), "w") as f:
         f.write(layout())
+    import json
+    with open(os.path.join(VST, "skin_extra.json"), "w") as f:
+        json.dump(dict(extra(), type_text=TYPE_TEXT), f)
+        f.write("\n")
     print("wrote %d themes: backgrounds, %d images, layout.conf" % (len(THEMES), len(items)))
 
 

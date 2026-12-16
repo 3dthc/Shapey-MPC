@@ -12,7 +12,9 @@
       "src/engine.cpp"
     ],
     "cflags": [
-      "-O2"
+      "-O2",
+      "-DSHAPEY_BANDS=8",
+      "-DSHAPEY_FINE=144"
     ],
     "libs": [
       "-lm"
@@ -25,7 +27,9 @@
   "defines": {
     "VST3_REPLACES_VST2": 1,
     "HAS_DISPLAY_REV": 1,
-    "DISPLAY_REV_NO_UPDATE": 1
+    "DISPLAY_REV_NO_UPDATE": 1,
+    "DISPLAY_REV_THREAD": 1,
+    "DISPLAY_REV_MS": 33
   },
   "targets": [
     "armv7",

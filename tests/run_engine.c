@@ -38,6 +38,7 @@ int main(int argc, char **argv)
     printf("%s\n", v);
     for (int c = 0; c < 72; ++c) { char k[8]; snprintf(k, sizeof k, "c%d", c); e->get_param(inst, k, v, sizeof v); printf("%d ", atoi(v)); }
     printf("\n");
+    e->set_param(inst, "analyze_now", "1");   /* (the analyzer has its own thread, which a faster-than-real-time run outpaces) */
     for (int k = 0; k < 72; ++k) { char key[8]; snprintf(key, sizeof key, "a%d", k); e->get_param(inst, key, v, sizeof v); printf("%d ", atoi(v)); }
     printf("\n");
     e->destroy(inst);
